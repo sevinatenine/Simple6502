@@ -1,438 +1,244 @@
-const pcDisplay = document.getElementById("pc");
-const xDisplay = document.getElementById("pc");
-const yDisplay = document.getElementById("pc");
-const aDisplay = document.getElementById("pc");
-const spDisplay = document.getElementById("pc");
+import { CPU6502 } from "./cpu.js";
+import { Bus } from "./bus.js";
+import { C64Bus } from "./c64bus.js";
+import { Machine } from "./machine.js";
 
-const MODE_LEN = {
-  IMP: 1, ACC: 1,
-  IMM: 2, ZP: 2, ZPX: 2, ZPY: 2, IZX: 2, IZY: 2, REL: 2,
-  ABS: 3, ABX: 3, ABY: 3, IND: 3,
-};
+const pcDisplayDec = document.getElementById("pcDec");
+const xDisplayDec = document.getElementById("xDec");
+const yDisplayDec = document.getElementById("yDec");
+const aDisplayDec = document.getElementById("aDec");
+const spDisplayDec = document.getElementById("spDec");
 
-const o = (type, mode, cycles, pc = false) =>
-  ({ type, mode, cycles, len: MODE_LEN[mode], pc });
+const pcDisplayHex = document.getElementById("pcHex");
+const xDisplayHex = document.getElementById("xHex");
+const yDisplayHex = document.getElementById("yHex");
+const aDisplayHex = document.getElementById("aHex");
+const spDisplayHex = document.getElementById("spHex");
 
-const OPCODE_MAP = {
-  0xA9: o("LDA", "IMM", 2), 0xA5: o("LDA", "ZP", 3),  0xB5: o("LDA", "ZPX", 4),
-  0xAD: o("LDA", "ABS", 4), 0xBD: o("LDA", "ABX", 4, true), 0xB9: o("LDA", "ABY", 4, true),
-  0xA1: o("LDA", "IZX", 6), 0xB1: o("LDA", "IZY", 5, true),
-  0xA2: o("LDX", "IMM", 2), 0xA6: o("LDX", "ZP", 3),  0xB6: o("LDX", "ZPY", 4),
-  0xAE: o("LDX", "ABS", 4), 0xBE: o("LDX", "ABY", 4, true),
-  0xA0: o("LDY", "IMM", 2), 0xA4: o("LDY", "ZP", 3),  0xB4: o("LDY", "ZPX", 4),
-  0xAC: o("LDY", "ABS", 4), 0xBC: o("LDY", "ABX", 4, true),
-  0x85: o("STA", "ZP", 3),  0x95: o("STA", "ZPX", 4), 0x8D: o("STA", "ABS", 4),
-  0x9D: o("STA", "ABX", 5), 0x99: o("STA", "ABY", 5), 0x81: o("STA", "IZX", 6),
-  0x91: o("STA", "IZY", 6),
-  0x86: o("STX", "ZP", 3),  0x96: o("STX", "ZPY", 4), 0x8E: o("STX", "ABS", 4),
-  0x84: o("STY", "ZP", 3),  0x94: o("STY", "ZPX", 4), 0x8C: o("STY", "ABS", 4),
+const flagsDisplay = document.getElementById("flags");
+const memory = document.getElementById("memory");
 
-  0xAA: o("TAX", "IMP", 2), 0xA8: o("TAY", "IMP", 2), 0xBA: o("TSX", "IMP", 2),
-  0x8A: o("TXA", "IMP", 2), 0x9A: o("TXS", "IMP", 2), 0x98: o("TYA", "IMP", 2),
+const startStopButton = document.getElementById("startStop");
+const resetButton = document.getElementById("reset");
+const stepButton = document.getElementById("step");
 
-  0x48: o("PHA", "IMP", 3), 0x08: o("PHP", "IMP", 3),
-  0x68: o("PLA", "IMP", 4), 0x28: o("PLP", "IMP", 4),
+const c64Display = document.getElementById("c64Display");
+const c64Ctx = c64Display.getContext("2d");
 
-  0x69: o("ADC", "IMM", 2), 0x65: o("ADC", "ZP", 3),  0x75: o("ADC", "ZPX", 4),
-  0x6D: o("ADC", "ABS", 4), 0x7D: o("ADC", "ABX", 4, true), 0x79: o("ADC", "ABY", 4, true),
-  0x61: o("ADC", "IZX", 6), 0x71: o("ADC", "IZY", 5, true),
-  0xE9: o("SBC", "IMM", 2), 0xE5: o("SBC", "ZP", 3),  0xF5: o("SBC", "ZPX", 4),
-  0xED: o("SBC", "ABS", 4), 0xFD: o("SBC", "ABX", 4, true), 0xF9: o("SBC", "ABY", 4, true),
-  0xE1: o("SBC", "IZX", 6), 0xF1: o("SBC", "IZY", 5, true),
-
-  0x29: o("AND", "IMM", 2), 0x25: o("AND", "ZP", 3),  0x35: o("AND", "ZPX", 4),
-  0x2D: o("AND", "ABS", 4), 0x3D: o("AND", "ABX", 4, true), 0x39: o("AND", "ABY", 4, true),
-  0x21: o("AND", "IZX", 6), 0x31: o("AND", "IZY", 5, true),
-  0x09: o("ORA", "IMM", 2), 0x05: o("ORA", "ZP", 3),  0x15: o("ORA", "ZPX", 4),
-  0x0D: o("ORA", "ABS", 4), 0x1D: o("ORA", "ABX", 4, true), 0x19: o("ORA", "ABY", 4, true),
-  0x01: o("ORA", "IZX", 6), 0x11: o("ORA", "IZY", 5, true),
-  0x49: o("EOR", "IMM", 2), 0x45: o("EOR", "ZP", 3),  0x55: o("EOR", "ZPX", 4),
-  0x4D: o("EOR", "ABS", 4), 0x5D: o("EOR", "ABX", 4, true), 0x59: o("EOR", "ABY", 4, true),
-  0x41: o("EOR", "IZX", 6), 0x51: o("EOR", "IZY", 5, true),
-  0x24: o("BIT", "ZP", 3),  0x2C: o("BIT", "ABS", 4),
-
-  0xC9: o("CMP", "IMM", 2), 0xC5: o("CMP", "ZP", 3),  0xD5: o("CMP", "ZPX", 4),
-  0xCD: o("CMP", "ABS", 4), 0xDD: o("CMP", "ABX", 4, true), 0xD9: o("CMP", "ABY", 4, true),
-  0xC1: o("CMP", "IZX", 6), 0xD1: o("CMP", "IZY", 5, true),
-  0xE0: o("CPX", "IMM", 2), 0xE4: o("CPX", "ZP", 3),  0xEC: o("CPX", "ABS", 4),
-  0xC0: o("CPY", "IMM", 2), 0xC4: o("CPY", "ZP", 3),  0xCC: o("CPY", "ABS", 4),
-
-  0xE6: o("INC", "ZP", 5),  0xF6: o("INC", "ZPX", 6), 0xEE: o("INC", "ABS", 6),
-  0xFE: o("INC", "ABX", 7),
-  0xC6: o("DEC", "ZP", 5),  0xD6: o("DEC", "ZPX", 6), 0xCE: o("DEC", "ABS", 6),
-  0xDE: o("DEC", "ABX", 7),
-  0xE8: o("INX", "IMP", 2), 0xC8: o("INY", "IMP", 2),
-  0xCA: o("DEX", "IMP", 2), 0x88: o("DEY", "IMP", 2),
-
-  0x0A: o("ASL", "ACC", 2), 0x06: o("ASL", "ZP", 5),  0x16: o("ASL", "ZPX", 6),
-  0x0E: o("ASL", "ABS", 6), 0x1E: o("ASL", "ABX", 7),
-  0x4A: o("LSR", "ACC", 2), 0x46: o("LSR", "ZP", 5),  0x56: o("LSR", "ZPX", 6),
-  0x4E: o("LSR", "ABS", 6), 0x5E: o("LSR", "ABX", 7),
-  0x2A: o("ROL", "ACC", 2), 0x26: o("ROL", "ZP", 5),  0x36: o("ROL", "ZPX", 6),
-  0x2E: o("ROL", "ABS", 6), 0x3E: o("ROL", "ABX", 7),
-  0x6A: o("ROR", "ACC", 2), 0x66: o("ROR", "ZP", 5),  0x76: o("ROR", "ZPX", 6),
-  0x6E: o("ROR", "ABS", 6), 0x7E: o("ROR", "ABX", 7),
-
-  0x4C: o("JMP", "ABS", 3), 0x6C: o("JMP", "IND", 5),
-  0x20: o("JSR", "ABS", 6), 0x60: o("RTS", "IMP", 6), 0x40: o("RTI", "IMP", 6),
-
-  0x10: o("BPL", "REL", 2, true), 0x30: o("BMI", "REL", 2, true),
-  0x50: o("BVC", "REL", 2, true), 0x70: o("BVS", "REL", 2, true),
-  0x90: o("BCC", "REL", 2, true), 0xB0: o("BCS", "REL", 2, true),
-  0xD0: o("BNE", "REL", 2, true), 0xF0: o("BEQ", "REL", 2, true),
-
-  0x18: o("CLC", "IMP", 2), 0xD8: o("CLD", "IMP", 2),
-  0x58: o("CLI", "IMP", 2), 0xB8: o("CLV", "IMP", 2),
-  0x38: o("SEC", "IMP", 2), 0xF8: o("SED", "IMP", 2), 0x78: o("SEI", "IMP", 2),
-
-  0xEA: o("NOP", "IMP", 2),
-  0x00: { ...o("BRK", "IMP", 7), len: 2 },
-};
-
-const MEMORY_MAP = [
-    ["RAM", 0x0000, 0x9FFF],
-    ["ROM", 0xA000, 0xBFFF],
-    ["RAM", 0xC000, 0xCFFF],
-    ["IO",  0xD000, 0xDFFF],
-    ["ROM", 0xE000, 0xFFFF]
-];
-
-const FLAG = { C: 0x01, Z: 0x02, I: 0x04, D: 0x08, B: 0x10, U: 0x20, V: 0x40, N: 0x80 };
-
-function getType(address) {
-    for (var i of MEMORY_MAP) {
-        if (address >= i[1] && address <= i[2]) return i[0];
-    }
-
-    return null;
+function dec(v, p = 3) {
+    return v.toString().padStart(p, "0");
 }
 
-class Emulator {
-    constructor() {
-        this.memory = new Uint8Array(0x10000);
-        this.running = false;
-        this.loop = null;
-        this.cycles = 0;
-        this.registers = {
-            A: 0, X: 0, Y: 0, SP: 0xFD, PC: 0, P: 0x24,
-        };
-    }
-
-    resolveAddress(mode, operand) {
-        const r = this.registers;
-        switch (mode) {
-            case "IMM": return { addr: (r.PC - 1) & 0xFFFF, crossed: false };
-            case "ZP":  return { addr: operand & 0xFF, crossed: false };
-            case "ZPX": return { addr: (operand + r.X) & 0xFF, crossed: false };
-            case "ZPY": return { addr: (operand + r.Y) & 0xFF, crossed: false };
-            case "ABS": return { addr: operand, crossed: false };
-            case "ABX": {
-                const addr = (operand + r.X) & 0xFFFF;
-                return { addr, crossed: (addr & 0xFF00) !== (operand & 0xFF00) };
-            }
-            case "ABY": {
-                const addr = (operand + r.Y) & 0xFFFF;
-                return { addr, crossed: (addr & 0xFF00) !== (operand & 0xFF00) };
-            }
-            case "IND": {
-                const lo = this.readFrom(operand);
-                const hi = this.readFrom((operand & 0xFF00) | ((operand + 1) & 0x00FF));
-                return { addr: lo | (hi << 8), crossed: false };
-            }
-            case "IZX": {
-                const p = (operand + r.X) & 0xFF;
-                const lo = this.readFrom(p);
-                const hi = this.readFrom((p + 1) & 0xFF);
-                return { addr: lo | (hi << 8), crossed: false };
-            }
-            case "IZY": {
-                const lo = this.readFrom(operand & 0xFF);
-                const hi = this.readFrom((operand + 1) & 0xFF);
-                const base = lo | (hi << 8);
-                const addr = (base + r.Y) & 0xFFFF;
-                return { addr, crossed: (addr & 0xFF00) !== (base & 0xFF00) };
-            }
-            case "REL": {
-                const offset = operand & 0x80 ? operand - 256 : operand;
-                const addr = (r.PC + offset) & 0xFFFF;
-                return { addr, crossed: (addr & 0xFF00) !== (r.PC & 0xFF00) };
-            }
-            case "IMP":
-            case "ACC":
-            default:    return { addr: null, crossed: false };
-        }
-    }
-
-    setReg(name, v) {
-        this.registers[name] = v & (name === "PC" ? 0xFFFF : 0xFF);
-    }
-
-    start() {
-        this.running = true;
-        if (!this.loop) {
-            this.reset();
-            this.loop = setInterval(() => this.next(), 100);
-        }
-    }
-
-    stop() {
-        this.running = false;
-        clearInterval(this.loop);
-        this.loop = null;
-    }
-
-    push(v) {
-        this.writeAt(0x0100 | this.registers.SP, v);
-        this.registers.SP = (this.registers.SP - 1) & 0xFF;
-    }
-
-    pull() {
-        this.registers.SP = (this.registers.SP + 1) & 0xFF;
-        return this.readFrom(0x0100 | this.registers.SP);
-    }
-
-    getFlag(f) { return (this.registers.P & f) !== 0; }
-
-    setFlag(f, on) {
-        if (on) this.registers.P |= f;
-        else this.registers.P &= ~f;
-    }
-
-    setZN(v) {
-        this.setFlag(FLAG.Z, v === 0);
-        this.setFlag(FLAG.N, (v & 0x80) !== 0);
-    }
-
-    reset() {
-        this.registers = { A: 0, X: 0, Y: 0, SP: 0xFD, PC: 0, P: 0x24 };
-        this.registers.PC = this.readFrom(0xFFFC) | (this.readFrom(0xFFFD) << 8);
-    }
-
-    loadROM(address, bytes) {
-        this.memory.set(bytes, address);
-    }
-
-    next() {
-        if (this.running) this.tick();
-    }
-
-    adc(m) {
-        const r = this.registers;
-        const carryIn = this.getFlag(FLAG.C) ? 1 : 0;
-        const sum = r.A + m + carryIn;
-        const result = sum & 0xFF;
-
-        this.setFlag(FLAG.C, sum > 0xFF);
-        this.setFlag(FLAG.V, ((r.A ^ result) & (m ^ result) & 0x80) !== 0);
-
-        r.A = result;
-        this.setZN(result);
-    }
-
-    compare(reg, m) {
-        this.setFlag(FLAG.C, reg >= m);
-        this.setZN((reg - m) & 0xFF);
-    }
-
-    tick() {
-        const pc = this.registers.PC;
-        const opcode = this.readFrom(pc);
-        const instr = OPCODE_MAP[opcode];
-
-        if (!instr) {
-            this.warn(`Invalid opcode 0x${opcode.toString(16)} at 0x${pc.toString(16).padStart(4, "0")}.`);
-            this.registers.PC = (pc + 1) & 0xFFFF;
-            return;
-        }
-
-        const lo = instr.len > 1 ? this.readFrom((pc + 1) & 0xFFFF) : 0;
-        const hi = instr.len > 2 ? this.readFrom((pc + 2) & 0xFFFF) : 0;
-        const operand = lo | (hi << 8);
-
-        this.registers.PC = (pc + instr.len) & 0xFFFF;
-
-        this.execute(instr, operand);
-    }
-
-    transfer(from, to) {
-        this.setReg(to, this.registers[from]);
-        if (to !== "SP") this.setZN(this.registers[to]);
-    }
-
-    shift(type, addr) {
-        const r = this.registers;
-        const m = addr === null ? r.A : this.readFrom(addr);
-        const carryIn = this.getFlag(FLAG.C) ? 1 : 0;
-        let result, carryOut;
-
-        switch (type) {
-            case "ASL": carryOut = (m & 0x80) !== 0; result = (m << 1) & 0xFF; break;
-            case "LSR": carryOut = (m & 0x01) !== 0; result = m >> 1; break;
-            case "ROL": carryOut = (m & 0x80) !== 0; result = ((m << 1) | carryIn) & 0xFF; break;
-            case "ROR": carryOut = (m & 0x01) !== 0; result = (m >> 1) | (carryIn << 7); break;
-        }
-
-        this.setFlag(FLAG.C, carryOut);
-        this.setZN(result);
-        if (addr === null) r.A = result;
-        else this.writeAt(addr, result);
-    }
-
-    makeInterrupt(isSoftware) {
-        const ret = this.registers.PC;
-        this.push(ret >> 8);
-        this.push(ret & 0xFF);
-        const p = this.registers.P | FLAG.U;
-        this.push(isSoftware ? (p | FLAG.B) : (p & ~FLAG.B));
-        this.setFlag(FLAG.I, true);
-        var [low, high] = isSoftware ? [0xFFFE, 0xFFFF] : [0xFFFA, 0xFFFB];
-        this.registers.PC = this.readFrom(low) | (this.readFrom(high) << 8);
-    }
-
-    branch(cond, addr, crossed) {
-        if (!cond) return 0;
-        this.registers.PC = addr;
-        return crossed ? 2 : 1;
-    }
-
-    execute(instr, operand) {
-        const { addr, crossed } = this.resolveAddress(instr.mode, operand);
-        let cycles = instr.cycles;
-        if (instr.pc && crossed && instr.mode !== "REL") cycles += 1;
-
-        console.log(instr.type, "A=" + this.registers.A.toString(16), "P=" + this.registers.P.toString(2).padStart(8, "0"));
-
-        switch (instr.type) {
-            case "LDA": { const v = this.readFrom(addr); this.setReg("A", v); this.setZN(v); break; }
-            case "LDX": { const v = this.readFrom(addr); this.setReg("X", v); this.setZN(v); break; }
-            case "LDY": { const v = this.readFrom(addr); this.setReg("Y", v); this.setZN(v); break; }
-
-            case "STA": this.writeAt(addr, this.registers.A); break;
-            case "STX": this.writeAt(addr, this.registers.X); break;
-            case "STY": this.writeAt(addr, this.registers.Y); break;
-
-            case "TAX": this.transfer("A", "X"); break;
-            case "TAY": this.transfer("A", "Y"); break;
-            case "TXA": this.transfer("X", "A"); break;
-            case "TYA": this.transfer("Y", "A"); break;
-            case "TSX": this.transfer("SP", "X"); break;
-            case "TXS": this.transfer("X", "SP"); break;
-
-            case "PHA": this.push(this.registers.A); break;
-            case "PHP": this.push(this.registers.P | FLAG.B | FLAG.U); break;
-            case "PLA": this.setReg("A", this.pull()); this.setZN(this.registers.A); break;
-            case "PLP": this.registers.P = (this.pull() & ~FLAG.B) | FLAG.U; break;
-
-            case "AND": {
-                const v = this.registers.A & this.readFrom(addr);
-                this.setReg("A", v);
-                this.setZN(v);
-                break;
-            };
-            case "ORA": {
-                const v = this.registers.A | this.readFrom(addr);
-                this.setReg("A", v);
-                this.setZN(v);
-                break;
-            }
-            case "EOR": {
-                const v = this.registers.A ^ this.readFrom(addr);
-                this.setReg("A", v);
-                this.setZN(v);
-                break;
-            }
-            case "BIT": {
-                const m = this.readFrom(addr);
-                this.setFlag(FLAG.Z, (this.registers.A & m) === 0);
-                this.setFlag(FLAG.N, (m & 0x80) !== 0);
-                this.setFlag(FLAG.V, (m & 0x40) !== 0);
-                break;
-            }
-
-            case "ADC": this.adc(this.readFrom(addr)); break;
-            case "SBC": this.adc(this.readFrom(addr) ^ 0xFF); break;
-            case "CMP": this.compare(this.registers.A, this.readFrom(addr)); break;
-            case "CPX": this.compare(this.registers.X, this.readFrom(addr)); break;
-            case "CPY": this.compare(this.registers.Y, this.readFrom(addr)); break;
-
-            case "INC": { const v = (this.readFrom(addr) + 1) & 0xFF; this.writeAt(addr, v); this.setZN(v); break; }
-            case "DEC": { const v = (this.readFrom(addr) - 1) & 0xFF; this.writeAt(addr, v); this.setZN(v); break; }
-            case "INX": this.setReg("X", this.registers.X + 1); this.setZN(this.registers.X); break;
-            case "INY": this.setReg("Y", this.registers.Y + 1); this.setZN(this.registers.Y); break;
-            case "DEX": this.setReg("X", this.registers.X - 1); this.setZN(this.registers.X); break;
-            case "DEY": this.setReg("Y", this.registers.Y - 1); this.setZN(this.registers.Y); break;
-
-            case "ASL": case "LSR": case "ROL": case "ROR":
-                this.shift(instr.type, addr);
-                break;
-
-            case "JMP": this.registers.PC = addr; break;
-            case "JSR": {
-                const ret = (this.registers.PC - 1) & 0xFFFF;
-                this.push(ret >> 8); 
-                this.push(ret & 0xFF); 
-                this.registers.PC = addr; 
-                break;
-            }
-            case "RTS": {
-                const lo = this.pull(), hi = this.pull();
-                this.registers.PC = (((hi << 8) | lo) + 1) & 0xFFFF; 
-                break;
-            }
-            case "RTI": {
-                this.registers.P = (this.pull() & ~FLAG.B) | FLAG.U;
-                const lo = this.pull(), hi = this.pull(); 
-                this.registers.PC = (hi << 8) | lo; 
-                break;
-            }
-
-            case "BCC": cycles += this.branch(!this.getFlag(FLAG.C), addr, crossed); break;
-            case "BCS": cycles += this.branch( this.getFlag(FLAG.C), addr, crossed); break;
-            case "BEQ": cycles += this.branch( this.getFlag(FLAG.Z), addr, crossed); break;
-            case "BNE": cycles += this.branch(!this.getFlag(FLAG.Z), addr, crossed); break;
-            case "BMI": cycles += this.branch( this.getFlag(FLAG.N), addr, crossed); break;
-            case "BPL": cycles += this.branch(!this.getFlag(FLAG.N), addr, crossed); break;
-            case "BVS": cycles += this.branch( this.getFlag(FLAG.V), addr, crossed); break;
-            case "BVC": cycles += this.branch(!this.getFlag(FLAG.V), addr, crossed); break;
-
-            case "CLC": this.setFlag(FLAG.C, false); break;
-            case "CLD": this.setFlag(FLAG.D, false); break;
-            case "CLI": this.setFlag(FLAG.I, false); break;
-            case "CLV": this.setFlag(FLAG.V, false); break;
-            case "SEC": this.setFlag(FLAG.C, true);  break;
-            case "SED": this.setFlag(FLAG.D, true);  break;
-            case "SEI": this.setFlag(FLAG.I, true);  break;
-
-            case "BRK": {
-                this.makeInterrupt(true);
-                break;
-            }
-            case "NOP": break;
-        }
-        this.cycles += cycles;
-    }
-
-    writeAt(address, value) {
-        if (getType(address) === "RAM") {
-            this.memory[address] = value & 0xFF;
-        } else {
-            this.warn(`Write to non-RAM address: 0x${address.toString(16)} = 0x${value.toString(16)}`);
-        }
-    }
-
-    readFrom(address) {
-        const type = getType(address);
-        if (type === "RAM" || type === "ROM") return this.memory[address];
-        this.warn(`Read from non-RAM/ROM address: 0x${address.toString(16)}`);
-        return 0;
-    }
-
-    warn(msg) { console.warn(msg); }
+function hex(v, p = 2) {
+    return "0x" + v.toString(16).padStart(p, "0");
 }
 
-const ROM_LOCATION = 0xE000;
+const memoryStart = 0x0000;
+const memoryEnd = 0x10000;
+const displaySize = 16;
 
-const emu = new Emulator();
-emu.loadROM(ROM_LOCATION, new Uint8Array([169,80,24,105,80,76,5,224,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,224,0,224,8,224]));
-emu.reset();
-emu.start();
+function buildMemoryTable() {
+    const length = memoryEnd - memoryStart;
+    const rows = Math.ceil(length / displaySize);
+
+    for (let row = 0; row < rows; row++) {
+        const r = document.createElement("tr");
+
+        const label = document.createElement("td");
+        label.textContent = (memoryStart + row * displaySize).toString(16).padStart(4, "0");
+        r.appendChild(label);
+
+        for (let col = 0; col < displaySize; col++) {
+            const cell = document.createElement("td");
+            const addr = memoryStart + row * displaySize + col;
+            cell.textContent = addr < memoryEnd ? "00" : "";
+            r.appendChild(cell);
+        }
+
+        memory.appendChild(r);
+    }
+}
+
+function updateMemory(addr, value) {
+    if (addr < memoryStart || addr >= memoryEnd) return;
+    const offset = addr - memoryStart;
+    const row = Math.floor(offset / displaySize);
+    const col = offset % displaySize;
+    memory.rows[row].cells[col + 1].textContent = value.toString(16).padStart(2, "0");
+}
+
+function loadMemory(buffer) {
+    for (let i = 0; i < buffer.length; i++) updateMemory(i, buffer[i]);
+}
+
+buildMemoryTable();
+
+function updateDebugging(cpu) {
+    const r = cpu.registers;
+
+    xDisplayHex.textContent = hex(r.X);
+    yDisplayHex.textContent = hex(r.Y);
+    aDisplayHex.textContent = hex(r.A);
+    spDisplayHex.textContent = hex(r.SP);
+    pcDisplayHex.textContent = hex(r.PC, 4);
+
+    xDisplayDec.textContent = dec(r.X);
+    yDisplayDec.textContent = dec(r.Y);
+    aDisplayDec.textContent = dec(r.A);
+    spDisplayDec.textContent = dec(r.SP);
+    pcDisplayDec.textContent = dec(r.PC, 5);
+
+    let flags = "";
+    for (const [name, mask] of Object.entries(CPU6502.FLAG)) {
+        flags += (r.P & mask) ? name : "-";
+    }
+    flagsDisplay.textContent = flags;
+}
+
+function update(cpu) {
+    updateDebugging(cpu);
+}
+
+const vic = {
+    regs: new Uint8Array(64),
+    cycles: 0,
+    raster: 0,
+    advance(c) {
+        this.cycles += c;
+        while (this.cycles >= 63) {
+            this.cycles -= 63;
+            this.raster = (this.raster + 1) % 263;
+        }
+    },
+    read(r) {
+        if (r === 0x11) return (this.regs[0x11] & 0x7F) | ((this.raster >> 8) << 7);
+        if (r === 0x12) return this.raster & 0xFF;
+        return this.regs[r];
+    },
+    write(r, v) { this.regs[r] = v; },
+};
+
+const colorRam = new Uint8Array(0x400);
+
+function c64IoRead(addr) {
+    if (addr < 0xD400) return vic.read(addr & 0x3F);
+    if (addr >= 0xD800 && addr < 0xDC00) return colorRam[addr - 0xD800] | 0xF0;
+    return 0;
+}
+
+function c64IoWrite(addr, value) {
+    if (addr < 0xD400) vic.write(addr & 0x3F, value);
+    else if (addr >= 0xD800 && addr < 0xDC00) colorRam[addr - 0xD800] = value & 0x0F;
+}
+
+const bus = new C64Bus();
+bus.ioRead = c64IoRead;
+bus.ioWrite = c64IoWrite;
+
+function refreshMemory() {
+    for (let i = 0; i < 0x10000; i++) updateMemory(i, bus.peek(i));
+}
+
+bus.onWrite = (addr) => updateMemory(addr, bus.peek(addr));
+bus.onBankChange = refreshMemory;
+
+const cpu = new CPU6502(bus);
+const machine = new Machine({ cpu, clockHz: 1_022_727, onFrame: update, devices: [vic] });
+
+const history = [];
+const origTick = cpu.tick.bind(cpu);
+cpu.tick = () => {
+    history.push(cpu.registers.PC);
+    if (history.length > 64) history.shift();
+    return origTick();
+};
+cpu.warn = (msg) => {
+    console.warn(msg);
+    machine.stop();
+    startStopButton.textContent = "Start";
+    console.log("last PCs:", history.map(p => p.toString(16)).join(" "));
+};
+
+async function loadBinary(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+}
+
+async function resetFully() {
+    machine.stop();
+    startStopButton.textContent = "Start";
+
+    bus.ram.fill(0);
+    colorRam.fill(0);
+    vic.regs.fill(0);
+    vic.raster = 0;
+    vic.cycles = 0;
+    bus.ddr = 0x2F;
+    bus.port = 0x37;
+
+    try {
+        bus.basic.set(await loadBinary("roms/basic.bin"));
+        bus.kernal.set(await loadBinary("roms/kernal.bin"));
+        bus.chars.set(await loadBinary("roms/chars.bin"));
+    } catch (err) {
+        console.error(err);
+    }
+
+    console.log("kernal bytes:", bus.kernal.length,
+    "nonzero:", bus.kernal.some(b => b !== 0),
+    "vector:", hex(bus.peek(0xFFFD), 2), hex(bus.peek(0xFFFC), 2));
+    cpu.reset();
+    refreshMemory();
+    update(cpu);
+}
+
+function toggleStartStop() {
+    if (machine.running) {
+        machine.stop();
+        startStopButton.textContent = "Start";
+    } else {
+        machine.start();
+        startStopButton.textContent = "Stop";
+    }
+}
+
+startStopButton.addEventListener("click", toggleStartStop);
+resetButton.addEventListener("click", resetFully);
+stepButton.addEventListener("click", () => {
+    if (!machine.running) machine.step();
+});
+
+resetFully();
+
+const palette = [
+    0x000000, 0xFFFFFF, 0x68372B, 0x70A4B2, 0x6F3D86, 0x588D43, 0x352879, 0xB8C76F,
+    0x6F4F25, 0x433900, 0x9A6759, 0x444444, 0x6C6C6C, 0x9AD284, 0x6C5EB5, 0x959595,
+].map(h => [(h >> 16) & 255, (h >> 8) & 255, h & 255]);
+
+const img = c64Ctx.createImageData(320, 200);
+
+function renderC64Screen() {
+    const bg = palette[vic.regs[0x21] & 15];
+    const screenBase = ((vic.regs[0x18] >> 4) & 15) * 0x400;
+    const charSet = (vic.regs[0x18] & 2) ? 0x800 : 0;   // uppercase/graphics vs lowercase
+    const d = img.data;
+
+    for (let row = 0; row < 25; row++) {
+        for (let col = 0; col < 40; col++) {
+            const code = bus.ram[screenBase + row * 40 + col];
+            const fg = palette[colorRam[row * 40 + col] & 15];
+            for (let y = 0; y < 8; y++) {
+                const bits = bus.chars[charSet + code * 8 + y];
+                for (let x = 0; x < 8; x++) {
+                    const c = (bits & (0x80 >> x)) ? fg : bg;
+                    const i = ((row * 8 + y) * 320 + col * 8 + x) * 4;
+                    d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+                }
+            }
+        }
+    }
+    c64Ctx.putImageData(img, 0, 0);
+}
+
+setInterval(renderC64Screen, 50);

@@ -8,7 +8,9 @@
         body {
             margin: 0;
             padding: 0;
+            font-family: Arial, Helvetica, sans-serif;
         }
+
         #main {
             width: 100vw;
             height: 100vh;
@@ -17,28 +19,123 @@
         }
 
         #sidebar {
-            width: 20%;
+            width: 30%;
             border-left: 1px solid black;
+            padding: 10px;
+            box-sizing: border-box;
         }
+
         #emu {
             flex: 1;
+        }
+
+        #registersTable {
+            font-family: monospace;
+        }
+
+        table {
+            width: 100%;
+        }
+
+        table, table th, table td {
+            border:1px solid #ddd;  
+            border-collapse: collapse;
+            padding: 8px;
+            text-align: left;
+        }
+
+        #memory td, #memory th {
+            padding: 5px;
+            text-align: center;
+        }
+
+        table tr:nth-child(even) {
+            background-color: #D6EEEE;
+        }
+
+        #flags {
+            font-family: monospace;
+            background-color: #D6EEEE;
+            padding: 5px;
+        }
+
+        #status {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        h1 {
+            margin: 0;
+        }
+
+        #memory {
+            font-family: monospace;
+        }
+
+        #memory tr td:nth-child(1) {
+            font-weight: bold;
+        }
+
+        #c64Display {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+            image-rendering: -moz-crisp-edges;
+            image-rendering: -webkit-crisp-edges;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+
+        #emu {
+            padding: 40px;
+            box-sizing: border-box;
+        }
+
+        #sidebar {
+            overflow-y: scroll;
         }
     </style>
 </head>
 <body>
     <div id="main">
-        <div id="emu"></div>
+        <div id="emu">
+            <canvas width="320" height="200" id="c64Display"></canvas>
+        </div>
         <div id="sidebar">
-            <h1>Registers</h1>
-            <table>
-                <tr><td>PC</td><td id="pc"></td></tr>
-                <tr><td>A</td><td id="a"></td></tr>
-                <tr><td>X</td><td id="x"></td></tr>
-                <tr><td>Y</td><td id="y"></td></tr>
-                <tr><td>SP</td><td id="sp"></td></tr>
-            </table>
+            <div id="status">
+                <h1>Operations</h1>
+                <div>
+                    <button id="startStop">Start</button>
+                    <button id="reset">Reset</button>
+                    <button id="step">Step</button>
+                </div>
+                <div>
+                    Steps per frame <input id="stepsPerFrame" value="1000" type="number">
+                </div>
+                <h1>CPU Status</h1>
+                <table id="registersTable">
+                    <tr><th>Register</th><th>Decimal</th><th>Hex</th></tr>
+                    <tr><td>PC</td><td id="pcDec"></td><td id="pcHex"></td></tr>
+                    <tr><td>A</td><td id="aDec"></td><td id="aHex"></td></tr>
+                    <tr><td>X</td><td id="xDec"></td><td id="xHex"></td></tr>
+                    <tr><td>Y</td><td id="yDec"></td><td id="yHex"></td></tr>
+                    <tr><td>SP</td><td id="spDec"></td><td id="spHex"></td></tr>
+                </table>
+                <div>
+                    <span class="bold">Flags:</span>
+                    <span id="flags"></span>
+                </div>
+                <h1>Memory</h1>
+                <table id="memory"></table>
+            </div>
         </div>
     </div>
-    <script src="js/index.js"></script>
+    <script src="js/index.js" type="module"></script>
 </body>
 </html>
