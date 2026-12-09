@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+        }
+        #main {
+            width: 100vw;
+            height: 100vh;
+            box-sizing: border-box;
+            display: flex;
+        }
+
+        #sidebar {
+            width: 20%;
+            border-left: 1px solid black;
+        }
+        #emu {
+            flex: 1;
+        }
+    </style>
+</head>
+<body>
+    <div id="main">
+        <div id="emu"></div>
+        <div id="sidebar">
+            <h1>Registers</h1>
+            <table>
+                <tr><td>PC</td><td id="pc"></td></tr>
+                <tr><td>A</td><td id="a"></td></tr>
+                <tr><td>X</td><td id="x"></td></tr>
+                <tr><td>Y</td><td id="y"></td></tr>
+                <tr><td>SP</td><td id="sp"></td></tr>
+            </table>
+        </div>
+    </div>
+    <script src="js/index.js"></script>
+</body>
+</html>
