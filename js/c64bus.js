@@ -11,7 +11,7 @@ export class C64Bus {
         this.ioWrite = () => {};
     }
 
-    portValue() { return ((this.port & this.ddr) | (~this.ddr & 0x37)) & 0xFF; }
+    portValue() { return ((this.port & this.ddr) | (~this.ddr & 0x17)) & 0xFF; }
 
     read(a) {
         if (a === 0) return this.ddr;

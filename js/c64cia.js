@@ -134,7 +134,7 @@ class C64CIA {
                 if (t[2] >= 0x60) {
                     t[2] = 0;
                     let h = t[3] & 0x1F, pm = t[3] & 0x80;
-                    if (h === 0x11) pm ^= 0x80;                 // 11 -> 12 flips AM/PM
+                    if (h === 0x11) pm ^= 0x80;
                     h = (h === 0x12) ? 0x01 : bcdInc(h);
                     t[3] = h | pm;
                 }

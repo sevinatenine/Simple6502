@@ -118,6 +118,9 @@
                 <div>
                     Speed <input id="speed" value="1" type="number" step="0.25" min="0.05">x
                 </div>
+                <div>
+                    Video <select id="standard"><option value="NTSC">NTSC</option><option value="PAL">PAL</option></select>
+                </div>
                 <h1>CPU Status</h1>
                 <table id="registersTable">
                     <tr><th>Register</th><th>Decimal</th><th>Hex</th></tr>
@@ -136,6 +139,7 @@
                     <h2>1541 Disk Drive #1</h2>
                     <p>Slot 8</p>
                     <input type="file" id="d64Upload8" accept=".d64">
+                    <pre id="driveDebug" style="font-size:11px;background:#111;color:#0f0;padding:6px;white-space:pre-wrap"></pre>
                 </div>
                 <h1>Memory</h1>
                 <table id="memory"></table>

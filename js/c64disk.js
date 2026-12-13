@@ -1,5 +1,5 @@
 const GCR = [0x0A,0x0B,0x12,0x13,0x0E,0x0F,0x16,0x17,0x09,0x19,0x1A,0x1B,0x0D,0x1D,0x1E,0x15];
-const spt = t => t < 18 ? 21 : t < 25 ? 19 : t < 31 ? 18 : 17;   // t is 1-based
+const spt = t => t < 18 ? 21 : t < 25 ? 19 : t < 31 ? 18 : 17;
 
 function gcr4(out, b0, b1, b2, b3) {
     const n = [b0>>4, b0&15, b1>>4, b1&15, b2>>4, b2&15, b3>>4, b3&15].map(x => GCR[x]);
@@ -16,7 +16,7 @@ export class Disk {
     constructor(d64) {
         this.tracks = [];
         let off = 0;
-        const id1 = d64[18*0 + 0x16500 + 0xA2], id2 = d64[0x16500 + 0xA3];
+        const id1 = d64[0x16500 + 0xA2], id2 = d64[0x16500 + 0xA3];
         for (let t = 1; t <= 35; t++) {
             const out = [];
             for (let s = 0; s < spt(t); s++) {

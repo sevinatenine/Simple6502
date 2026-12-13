@@ -84,6 +84,47 @@ class CPU6502 {
         0x00: { ...CPU6502.o("BRK", "IMP", 7), len: 2 },
     };
 
+
+    static _illegal = (() => {
+        const o = CPU6502.o, M = CPU6502.OPCODE_MAP;
+        const add = (type, list) => { for (const [op, mode, cyc, pc] of list) M[op] = o(type, mode, cyc, !!pc); };
+        const rmw = (type, ops) => {
+            const modes = ["ZP", "ZPX", "ABS", "ABX", "ABY", "IZX", "IZY"], cyc = [5, 6, 6, 7, 7, 8, 8];
+            add(type, ops.map((op, i) => [op, modes[i], cyc[i]]));
+        };
+        add("LAX", [[0xA7,"ZP",3],[0xB7,"ZPY",4],[0xAF,"ABS",4],[0xBF,"ABY",4,1],[0xA3,"IZX",6],[0xB3,"IZY",5,1],[0xAB,"IMM",2]]);
+        add("SAX", [[0x87,"ZP",3],[0x97,"ZPY",4],[0x8F,"ABS",4],[0x83,"IZX",6]]);
+        rmw("SLO", [0x07,0x17,0x0F,0x1F,0x1B,0x03,0x13]);
+        rmw("RLA", [0x27,0x37,0x2F,0x3F,0x3B,0x23,0x33]);
+        rmw("SRE", [0x47,0x57,0x4F,0x5F,0x5B,0x43,0x53]);
+        rmw("RRA", [0x67,0x77,0x6F,0x7F,0x7B,0x63,0x73]);
+        rmw("DCP", [0xC7,0xD7,0xCF,0xDF,0xDB,0xC3,0xD3]);
+        rmw("ISC", [0xE7,0xF7,0xEF,0xFF,0xFB,0xE3,0xF3]);
+        add("ANC", [[0x0B,"IMM",2],[0x2B,"IMM",2]]);
+        add("ALR", [[0x4B,"IMM",2]]);
+        add("ARR", [[0x6B,"IMM",2]]);
+        add("SBX", [[0xCB,"IMM",2]]);
+        add("SBC", [[0xEB,"IMM",2]]);
+        add("NOP", [
+            [0x1A,"IMP",2],[0x3A,"IMP",2],[0x5A,"IMP",2],[0x7A,"IMP",2],[0xDA,"IMP",2],[0xFA,"IMP",2],
+            [0x80,"IMM",2],[0x82,"IMM",2],[0x89,"IMM",2],[0xC2,"IMM",2],[0xE2,"IMM",2],
+            [0x04,"ZP",3],[0x44,"ZP",3],[0x64,"ZP",3],
+            [0x14,"ZPX",4],[0x34,"ZPX",4],[0x54,"ZPX",4],[0x74,"ZPX",4],[0xD4,"ZPX",4],[0xF4,"ZPX",4],
+            [0x0C,"ABS",4],
+            [0x1C,"ABX",4,1],[0x3C,"ABX",4,1],[0x5C,"ABX",4,1],[0x7C,"ABX",4,1],[0xDC,"ABX",4,1],[0xFC,"ABX",4,1],
+        ]);
+        add("SHA", [[0x9F,"ABY",5],[0x93,"IZY",6]]);
+        add("SHX", [[0x9E,"ABY",5]]);
+        add("SHY", [[0x9C,"ABX",5]]);
+        add("TAS", [[0x9B,"ABY",5]]);
+        add("LAS", [[0xBB,"ABY",4,1]]);
+        add("ANE", [[0x8B,"IMM",2]]);
+        add("LXA", [[0xAB,"IMM",2]]);
+        return true;
+    })();
+
+    static RMW = new Set(["INC","DEC","ASL","LSR","ROL","ROR","SLO","RLA","SRE","RRA","DCP","ISC"]);
+    static STORE = new Set(["STA","STX","STY","SAX","SHA","SHX","SHY","TAS","PHA","PHP"]);
     static FLAG = { C: 0x01, Z: 0x02, I: 0x04, D: 0x08, B: 0x10, U: 0x20, V: 0x40, N: 0x80 };
 
     constructor(bus) {
@@ -141,26 +182,6 @@ class CPU6502 {
         this.registers[name] = v & (name === "PC" ? 0xFFFF : 0xFF);
     }
 
-    start() {
-        this.running = true;
-        if (!this.loop) {
-            this.lastTime = performance.now();
-            this.budget = 0;
-            const frame = (now) => {
-                if (!this.running) { this.loop = null; return; }
-                this.next(now);
-                this.loop = requestAnimationFrame(frame);
-            };
-            this.loop = requestAnimationFrame(frame);
-        }
-    }
-
-    stop() {
-        this.running = false;
-        cancelAnimationFrame(this.loop);
-        this.loop = null;
-    }
-
     push(v) {
         this.writeAt(0x0100 | this.registers.SP, v);
         this.registers.SP = (this.registers.SP - 1) & 0xFF;
@@ -188,22 +209,7 @@ class CPU6502 {
         this.registers.PC = this.readFrom(0xFFFC) | (this.readFrom(0xFFFD) << 8);
     }
 
-    loadROM(address, bytes) {
-        this.memory.set(bytes, address);
-    }
-
-    next(now) {
-        const dt = Math.min(now - this.lastTime, 100);
-        this.lastTime = now;
-        this.budget += (dt / 1000) * this.clockHz;
-
-        while (this.budget > 0 && this.running) {
-            this.budget -= this.tick();
-        }
-        if (this.updateFunc) this.updateFunc(this);
-    }
-
-    adc(m) {
+    adcBin(m) {
         const r = this.registers;
         const carryIn = this.getFlag(CPU6502.FLAG.C) ? 1 : 0;
         const sum = r.A + m + carryIn;
@@ -216,6 +222,34 @@ class CPU6502 {
         this.setZN(result);
     }
 
+    adc(m) {
+        if (!this.getFlag(CPU6502.FLAG.D)) return this.adcBin(m);
+        const r = this.registers, F = CPU6502.FLAG;
+        const a = r.A, c = this.getFlag(F.C) ? 1 : 0;
+        const bin = (a + m + c) & 0xFF;
+        let al = (a & 0x0F) + (m & 0x0F) + c;
+        if (al >= 0x0A) al = ((al + 0x06) & 0x0F) + 0x10;
+        let sum = (a & 0xF0) + (m & 0xF0) + al;
+        this.setFlag(F.N, (sum & 0x80) !== 0);
+        this.setFlag(F.V, ((a ^ sum) & (m ^ sum) & 0x80) !== 0);
+        this.setFlag(F.Z, bin === 0);
+        if (sum >= 0xA0) sum += 0x60;
+        this.setFlag(F.C, sum >= 0x100);
+        r.A = sum & 0xFF;
+    }
+
+    sbc(m) {
+        if (!this.getFlag(CPU6502.FLAG.D)) return this.adcBin(m ^ 0xFF);
+        const r = this.registers;
+        const a = r.A, c = this.getFlag(CPU6502.FLAG.C) ? 1 : 0;
+        this.adcBin(m ^ 0xFF);
+        let al = (a & 0x0F) - (m & 0x0F) + c - 1;
+        if (al < 0) al = ((al - 0x06) & 0x0F) - 0x10;
+        let res = (a & 0xF0) - (m & 0xF0) + al;
+        if (res < 0) res -= 0x60;
+        r.A = res & 0xFF;
+    }
+
     compare(reg, m) {
         this.setFlag(CPU6502.FLAG.C, reg >= m);
         this.setZN((reg - m) & 0xFF);
@@ -223,13 +257,14 @@ class CPU6502 {
 
     tick() {
         const pc = this.registers.PC;
+        this.curPC = pc;
         const opcode = this.readFrom(pc);
         const instr = CPU6502.OPCODE_MAP[opcode];
 
         if (!instr) {
             this.warn(`Invalid opcode 0x${opcode.toString(16)} at 0x${pc.toString(16).padStart(4, "0")}.`);
             this.registers.PC = (pc + 1) & 0xFFFF;
-            this.cycles += 2;
+            this.cycles += 2; this.lastWrites = 0;
             return 2;
         }
 
@@ -250,6 +285,7 @@ class CPU6502 {
     shift(type, addr) {
         const r = this.registers;
         const m = addr === null ? r.A : this.readFrom(addr);
+        if (addr !== null) this.writeAt(addr, m);
         const carryIn = this.getFlag(CPU6502.FLAG.C) ? 1 : 0;
         let result, carryOut;
 
@@ -264,6 +300,7 @@ class CPU6502 {
         this.setZN(result);
         if (addr === null) r.A = result;
         else this.writeAt(addr, result);
+        return result;
     }
 
     makeInterrupt(vector, isBrk) {
@@ -292,6 +329,12 @@ class CPU6502 {
         const { addr, crossed } = this.resolveAddress(instr.mode, operand);
         let cycles = instr.cycles;
         if (instr.pc && crossed && instr.mode !== "REL") cycles += 1;
+
+        this._n = cycles; this._wn = 0;
+        this._rmw = CPU6502.RMW.has(instr.type) && instr.mode !== "ACC" && instr.mode !== "IMP";
+        this._w = this._rmw ? 2 : CPU6502.STORE.has(instr.type) ? 1 : 0;
+        this.lastWrites = this._w;
+        this._inExec = true;
 
         //console.log(instr.type, "A=" + this.registers.A.toString(16), "P=" + this.registers.P.toString(2).padStart(8, "0"));
 
@@ -343,13 +386,13 @@ class CPU6502 {
             }
 
             case "ADC": this.adc(this.readFrom(addr)); break;
-            case "SBC": this.adc(this.readFrom(addr) ^ 0xFF); break;
+            case "SBC": this.sbc(this.readFrom(addr)); break;
             case "CMP": this.compare(this.registers.A, this.readFrom(addr)); break;
             case "CPX": this.compare(this.registers.X, this.readFrom(addr)); break;
             case "CPY": this.compare(this.registers.Y, this.readFrom(addr)); break;
 
-            case "INC": { const v = (this.readFrom(addr) + 1) & 0xFF; this.writeAt(addr, v); this.setZN(v); break; }
-            case "DEC": { const v = (this.readFrom(addr) - 1) & 0xFF; this.writeAt(addr, v); this.setZN(v); break; }
+            case "INC": { const o = this.readFrom(addr); this.writeAt(addr, o); const v = (o + 1) & 0xFF; this.writeAt(addr, v); this.setZN(v); break; }
+            case "DEC": { const o = this.readFrom(addr); this.writeAt(addr, o); const v = (o - 1) & 0xFF; this.writeAt(addr, v); this.setZN(v); break; }
             case "INX": this.setReg("X", this.registers.X + 1); this.setZN(this.registers.X); break;
             case "INY": this.setReg("Y", this.registers.Y + 1); this.setZN(this.registers.Y); break;
             case "DEX": this.setReg("X", this.registers.X - 1); this.setZN(this.registers.X); break;
@@ -400,14 +443,94 @@ class CPU6502 {
                 this.makeInterrupt(0xFFFE, true);
                 break;
             }
+            case "LAX": { const v = this.readFrom(addr); this.registers.A = v; this.registers.X = v; this.setZN(v); break; }
+            case "SAX": this.writeAt(addr, this.registers.A & this.registers.X); break;
+            case "SLO": { const v = this.shift("ASL", addr); this.registers.A |= v; this.setZN(this.registers.A); break; }
+            case "RLA": { const v = this.shift("ROL", addr); this.registers.A &= v; this.setZN(this.registers.A); break; }
+            case "SRE": { const v = this.shift("LSR", addr); this.registers.A ^= v; this.setZN(this.registers.A); break; }
+            case "RRA": { const v = this.shift("ROR", addr); this.adc(v); break; }
+            case "DCP": { const o = this.readFrom(addr); this.writeAt(addr, o); const v = (o - 1) & 0xFF; this.writeAt(addr, v); this.compare(this.registers.A, v); break; }
+            case "ISC": { const o = this.readFrom(addr); this.writeAt(addr, o); const v = (o + 1) & 0xFF; this.writeAt(addr, v); this.sbc(v); break; }
+            case "ANC": {
+                const r = this.registers; r.A &= this.readFrom(addr);
+                this.setZN(r.A); this.setFlag(CPU6502.FLAG.C, (r.A & 0x80) !== 0); break;
+            }
+            case "ALR": {
+                const r = this.registers; r.A &= this.readFrom(addr);
+                this.setFlag(CPU6502.FLAG.C, (r.A & 1) !== 0); r.A >>= 1; this.setZN(r.A); break;
+            }
+            case "ARR": {
+                const r = this.registers, F = CPU6502.FLAG;
+                const cin = this.getFlag(F.C) ? 0x80 : 0;
+                const t2 = r.A & this.readFrom(addr);
+                let t = (t2 >> 1) | cin;
+                if (this.getFlag(F.D)) {
+                    this.setZN(t);
+                    this.setFlag(F.V, ((t ^ t2) & 0x40) !== 0);
+                    if (((t2 & 0x0F) + (t2 & 0x01)) > 5) t = (t & 0xF0) | ((t + 6) & 0x0F);
+                    if (((t2 + (t2 & 0x10)) & 0x1F0) > 0x50) { this.setFlag(F.C, true); t = (t + 0x60) & 0xFF; }
+                    else this.setFlag(F.C, false);
+                } else {
+                    this.setZN(t);
+                    this.setFlag(F.C, (t & 0x40) !== 0);
+                    this.setFlag(F.V, (((t >> 6) ^ (t >> 5)) & 1) !== 0);
+                }
+                r.A = t & 0xFF;
+                break;
+            }
+            case "SBX": {
+                const r = this.registers, m = this.readFrom(addr), t = r.A & r.X;
+                this.setFlag(CPU6502.FLAG.C, t >= m); r.X = (t - m) & 0xFF; this.setZN(r.X); break;
+            }
+            case "SHA": case "SHX": case "SHY": case "TAS": {
+                const r = this.registers;
+                const baseHi = instr.mode === "IZY" ? this.readFrom((operand + 1) & 0xFF) : (operand >> 8) & 0xFF;
+                let v;
+                if (instr.type === "SHA") v = r.A & r.X;
+                else if (instr.type === "SHX") v = r.X;
+                else if (instr.type === "SHY") v = r.Y;
+                else { r.SP = r.A & r.X; v = r.SP; }
+                v &= (baseHi + 1) & 0xFF;
+                this.writeAt(crossed ? ((v << 8) | (addr & 0xFF)) : addr, v);
+                break;
+            }
+            case "LAS": {
+                const r = this.registers, v = this.readFrom(addr) & r.SP;
+                r.A = r.X = r.SP = v; this.setZN(v); break;
+            }
+            case "ANE": {
+                const r = this.registers;
+                r.A = (r.A | 0xEE) & r.X & this.readFrom(addr); this.setZN(r.A); break;
+            }
+            case "LXA": {
+                const r = this.registers;
+                r.A = r.X = (r.A | 0xEE) & this.readFrom(addr); this.setZN(r.A); break;
+            }
             case "NOP": break;
         }
+        this._inExec = false;
         this.cycles += cycles;
         return cycles;
     }
 
-    readFrom(a)   { return this.bus.read(a & 0xFFFF) & 0xFF; }
-    writeAt(a, v) { this.bus.write(a & 0xFFFF, v & 0xFF); }
+    // ioHook(cycle, writes) is called just before an operand access to $D000-$DFFF so the machine can
+    // bring the VIC/CIAs up to the exact bus cycle (1-based within the instruction) of that access.
+    readFrom(a) {
+        a &= 0xFFFF;
+        if (this._inExec && this.ioHook && a >= 0xD000 && a < 0xE000)
+            this.ioHook(this._rmw ? this._n - 2 : this._n, this._w);
+        return this.bus.read(a) & 0xFF;
+    }
+    writeAt(a, v) {
+        a &= 0xFFFF;
+        if (this._inExec && this.ioHook && a >= 0xD000 && a < 0xE000) {
+            // RMW: dummy write of the old value on cycle n-1, real write on n. Others: write on n.
+            const c = this._rmw ? this._n - 1 + this._wn : this._n;
+            this.ioHook(c, this._w);
+        }
+        this._wn++;
+        this.bus.write(a, v & 0xFF);
+    }
 
     warn(msg) { console.warn(msg); }
 }
