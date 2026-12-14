@@ -214,9 +214,54 @@
         #memory tr td:nth-child(1) {
             font-weight: bold;
         }
+
+        #overlay {
+            width: 100vw;
+            height: 100vh;
+            position: fixed;
+            display: flex;
+            top: 0;
+            left: 0;
+            background-color: rgba(0, 0, 0, 0.5);
+            align-items: center;
+            justify-content: center;
+        }
+
+        #popup {
+            background-color: white;
+            border: 1px solid black;
+            padding: 20px;
+            width: 50%;
+        }
     </style>
 </head>
 <body>
+    <div id="overlay">
+        <div id="popup">
+            <h1>README</h1>
+            <br>
+            <h2>About</h2>
+            <p>Simple6502 is a a Commodore 64 and 6502 emulator I wrote from scratch in JavaScript.</p>
+            <h2>Features</h2>
+            <p>It consists of a custom 6502 emulator, most of the C64's VIC-2 graphics support and reading from a virtual disk drive along with D64 loading. It currently lacks support for audio and for writing to the disk because of how long it has taken me to get here and the limited amount of time I have had to work on this project. The emulator supports both PAL and NTSC, custom emulation speed as well as various other debugging utilties.</p>
+            <h2>Testing</h2>
+            <p>It comes preloaded with 2 example games that I think it has full support for. Select them in the disk drive box and click load example to see them in action. You can also upload a .D64 file and load it yourself (with <code>LOAD "*", 8</code> and <code>RUN</code>)</p>
+            <h2>Support</h2>
+            <p>This supports running any C64 assembly program and basic program. However, I have not fully finished the VIC-2 and the disk drive. They were incredibly challenging to build and to debug, and they are still missing features. A lot of simple games will run on this emulator, but some more complicated ones and demoscenes do not fully work.</p>
+            <h2>Simple Basic Program</h2>
+            <p>The simplest of basic programs is:
+<pre>
+10 PRINT "HELLO SIMPLE6502"
+20 GOTO 10
+RUN
+</pre>
+That can be directly entered into the console. The 10 and 20 signify the line number and the instructions that follow are on that line.
+            </p>
+            <h2>Get Started</h2>
+            <p>Click the start button to start the emulator then try and example program or something else.</p>
+            <button onclick="hidePopup();">Continue</button>
+        </div>
+    </div>
     <div id="main">
         <div id="emu">
             <canvas width="384" height="240" id="c64Display"></canvas>
@@ -307,5 +352,11 @@
         </div>
     </div>
     <script src="js/index.js" type="module"></script>
+    <script>
+        function hidePopup() {
+            const overlay = document.getElementById("overlay");
+            overlay.remove();
+        }
+    </script>
 </body>
 </html>

@@ -516,7 +516,7 @@ function syncJoystick2() {
     let m = joy2Mask;
     for (const bits of joyHeld.values()) m |= bits;
     applyJoystickMask(m, 2);
-    applyJoystickMask(m, 1);   // temporary: also feed port 1
+    applyJoystickMask(m, 1);
 }
 
 function applyJoystickMask(mask, port = 2) {
