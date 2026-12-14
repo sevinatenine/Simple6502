@@ -1,6 +1,6 @@
 # Simple6502
 
-Simple6502 is a a Commodore 64 and 6502 emulator I wrote from scratch in JavaScript. It consists of a custom 6502 emulator, most of the C64's VIC-2 graphics support and reading from a virtual disk drive along with D64 loading. It currently lacks support for audio and for writing to the disk because of how long it has taken me to get here and the limited amount of time I have had to work on this project. The emulator supports both PAL and NTSC, custom emulation speed as well as various other debugging utilties.
+Simple6502 is a a Commodore 64 and 6502 emulator I wrote from scratch in JavaScript. It consists of a custom 6502 emulator, most of the C64's VIC-2 graphics support and reading from a virtual disk drive along with D64 loading. It currently lacks support for audio and for writing to the disk because of how long it has taken me to get here and the limited amount of time I have had to work on this project. The emulator supports both PAL and NTSC, custom emulation speed as well as various other debugging utilities.
 
 ## Why?
 

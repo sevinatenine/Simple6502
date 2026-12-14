@@ -291,7 +291,7 @@ const VIDEO_STANDARDS = {
     PAL:  { clockHz:   985_248, cyclesPerLine: 63, lines: 312 },
 };
 const standardSelect = document.getElementById("standard");
-let videoStandard = "NTSC";
+let videoStandard = "PAL";
 
 function applyStandard(name) {
     const s = VIDEO_STANDARDS[name];
