@@ -50,7 +50,7 @@ export class Drive1541 {
             if ((ddr & 3) === 3) {
                 const d = (phase - this.lastPhase) & 3;
                 if (d === 1) this.halfTrack++; else if (d === 3) this.halfTrack--;
-                this.halfTrack = Math.max(0, Math.min(69, this.halfTrack));
+                this.halfTrack = Math.max(0, Math.min(83, this.halfTrack));
             }
             this.lastPhase = phase;
             this.motor = !!(ddr & 4) && !!(v & 4);

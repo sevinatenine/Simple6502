@@ -5,6 +5,7 @@ export class Machine {
         this.irqDevices = irqDevices; this.nmiDevices = nmiDevices;
         this.nmiLine = false;
         this.nmiPending = false;
+        this.polled = false; this.polledNmi = false; this.polledIrq = false;
         this.running = false; this.budget = 0; this.lastTime = 0; this.raf = null;
         this.speed = 1;
 
@@ -33,6 +34,14 @@ export class Machine {
         this.sampleNmi();
     }
 
+    _poll() {
+        this.flush();
+        this.polledNmi = this.nmiPending;
+        if (this.polledNmi) this.nmiPending = false;
+        this.polledIrq = this.irqDevices.some(d => d.irq);
+        this.polled = true;
+    }
+
     sampleNmi() {
         const nmi = this.nmiDevices.some(d => d.irq);
         if (nmi && !this.nmiLine) this.nmiPending = true;
@@ -48,6 +57,7 @@ export class Machine {
         while (this.pos < target) {
             this.stallBefore(this.pos + 1 > this.n - this.w);
             this.cycle1(); this.pos++;
+            if (this.pos === this.n - 1) this._poll();
         }
     }
 
@@ -56,7 +66,7 @@ export class Machine {
         const isWrite = writes > 0 && c > this.n - writes;
         this.runTo(c - 1);
         this.stallBefore(isWrite);
-        if (isWrite) { this.cycle1(); this.pos++; }
+        if (isWrite) { this.cycle1(); this.pos++; if (this.pos === this.n - 1) this._poll(); }
         this.flush();
     }
 
@@ -64,20 +74,23 @@ export class Machine {
         this._classify();
         const cpu = this.cpu;
         this.pos = 0; this.stalls = 0; this.lag = 0; this.n = 0; this.w = 0;
+        this.polled = false; this.polledNmi = false; this.polledIrq = false;
         cpu.lastWrites = 0;
         const used = cpu.tick();
         this.n = used; this.w = cpu.lastWrites;
         this.runTo(used);
+        if (!this.polled) this._poll();
         this.flush();
-        const stalls = this.stalls;
-        this.totalStalls += stalls;
 
         let extra = 0;
-        this.sampleNmi();
-        if (this.nmiPending) { this.nmiPending = false; extra = cpu.nmi(); }
-        else if (this.irqDevices.some(d => d.irq)) extra = cpu.irq();
-        if (extra) { for (let i = 0; i < extra; i++) this.cycle1(); this.flush(); }
-        return used + stalls + extra;
+        if (this.polledNmi) extra = cpu.nmi();
+        else if (this.polledIrq) extra = cpu.irq();
+        if (extra) {
+            for (let i = 1; i <= extra; i++) { this.stallBefore(i >= 3 && i <= 5); this.cycle1(); }
+            this.flush();
+        }
+        this.totalStalls += this.stalls;
+        return used + this.stalls + extra;
     }
 
     frame(now) {

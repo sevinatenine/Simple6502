@@ -17,7 +17,10 @@ export class Disk {
         this.tracks = [];
         let off = 0;
         const id1 = d64[0x16500 + 0xA2], id2 = d64[0x16500 + 0xA3];
-        for (let t = 1; t <= 35; t++) {
+        let tracks = 0, need = 0;
+        for (let t = 1; t <= 42; t++) { need += spt(t) * 256; if (need <= d64.length) tracks = t; else break; }
+        if (tracks < 35) tracks = 35;
+        for (let t = 1; t <= tracks; t++) {
             const out = [];
             for (let s = 0; s < spt(t); s++) {
                 const sec = d64.subarray(off, off + 256); off += 256;

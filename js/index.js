@@ -1,3 +1,10 @@
+// I did use a bit of AI
+// to help me with the C64
+// VIC-2 chip for graphics
+// and to help me debug
+// because this was an incredibly
+// hard project
+
 import { CPU6502 } from "./cpu.js";
 import { C64Bus } from "./c64bus.js";
 import { C64CIA } from "./c64cia.js";
@@ -27,6 +34,27 @@ const stepButton = document.getElementById("step");
 
 const c64Display = document.getElementById("c64Display");
 const c64Ctx = c64Display.getContext("2d");
+
+const controlMappings = document.getElementById("controlMappings");
+const exampleSelect = document.getElementById("exampleSelect");
+const loadExample = document.getElementById("loadExample");
+
+var disk8Displays = {
+    disk: document.getElementById("disk8DiskDisplay"),
+    motor: document.getElementById("disk8MotorDisplay"),
+    led: document.getElementById("disk8LedDisplay"),
+    track: document.getElementById("disk8trackDisplay"),
+    position: document.getElementById("disk8PositionDisplay"),
+    IDK: document.getElementById("disk8IDKDisplay"),
+    displays: [
+        document.getElementById("disk8Job1Display"),
+        document.getElementById("disk8Job2Display"),
+        document.getElementById("disk8Job3Display"),
+        document.getElementById("disk8Job4Display"),
+        document.getElementById("disk8Job5Display"),
+        document.getElementById("disk8Job6Display")
+    ]
+};
 
 const speedInput = document.getElementById("speed");
 speedInput.addEventListener("input", () => {
@@ -123,32 +151,57 @@ VIC_UNUSED[0x16] = 0xC0; VIC_UNUSED[0x18] = 0x01; VIC_UNUSED[0x1A] = 0xF0;
 for (let i = 0x20; i <= 0x2E; i++) VIC_UNUSED[i] = 0xF0;
 for (let i = 0x2F; i < 0x40; i++) VIC_UNUSED[i] = 0xFF;
 
+let warnedRasterCmp = -1;
+const vicCfgWrites = [];
+function vicCfgLog(r, v) {
+    const R = cpu.registers;
+    vicCfgWrites.push({ r, v, pc: cpu.curPC, ras: vic.raster, cyc: vic.cycles, A: R.A, X: R.X, Y: R.Y, I: (R.P & 4) ? 1 : 0 });
+    if (vicCfgWrites.length > 40) vicCfgWrites.shift();
+}
+function vicCfgDump(n = 16) {
+    const h = (v, w = 2) => v.toString(16).toUpperCase().padStart(w, "0");
+    return vicCfgWrites.slice(-n).map(w =>
+        `r${w.ras} c${w.cyc}  $D0${h(w.r)}=${h(w.v)}  by $${h(w.pc, 4)} [${Array.from({ length: 6 }, (_, i) => h(bus.peek((w.pc + i) & 0xFFFF))).join(" ")}]  A=${h(w.A)} X=${h(w.X)} Y=${h(w.Y)} I=${w.I}`
+    ).join("\n");
+}
+window.vicWrites = () => console.log(vicCfgDump(40));
+function rasterReachCheck() {
+    const cmp = vic.rasterCompare, key = cmp * 1000 + vic.lines;
+    if (cmp < vic.lines || !(vic.regs[0x1A] & 1) || warnedRasterCmp === key) return;
+    warnedRasterCmp = key;
+    console.warn(`VIC: raster IRQ enabled for line ${cmp}, but ${videoStandard} has only ${vic.lines} lines (0-${vic.lines - 1}), so it can never fire. ` +
+        (videoStandard === "PAL"
+            ? "Even PAL can't reach it, so $D011 bit 7 / $D012 got a wrong value. Last writes (newest last):"
+            : "If this is a PAL program, pick PAL in the Video dropdown. Last writes (newest last):") +
+        `\n$D011=${vic.regs[0x11].toString(16)} $D012=${vic.regs[0x12].toString(16)} $D01A=${vic.regs[0x1A].toString(16)} P=${cpu.registers.P.toString(2).padStart(8, "0")} $01=${bus.portValue().toString(16)}\n` + vicCfgDump());
+}
+
 let vicTrace = null, vicTraceFrames = 0;
-let diagRec = null;                            // active window.diag() recording       // diagnostic: window.vicTrace(frames)
+let diagRec = null;
 const vic = {
     regs: new Uint8Array(64),
-    draw: new Uint8Array(64),   // register values as the renderer sees them (written on the exact cycle of the CPU write)
-    pending: [],                // unused now; kept so older debug code that clears it still works
-    cycleExact: true,           // Machine runs this device one cycle at a time and lets it stall the CPU
+    draw: new Uint8Array(64),
+    pending: [],
+    cycleExact: true,
     stallCount: 0, stallTables: null,
     cycles: 0,
     raster: 0,
-    cyclesPerLine: 65,      // set by applyStandard()
+    cyclesPerLine: 65,
     lines: 263,
     advance(c) {
         for (let i = 0; i < c; i++) {
-            vicCycle(this.raster, ++this.cycles);       // cycle number within the line, 1-based
+            vicCycle(this.raster, ++this.cycles);
             if (this.cycles >= this.cyclesPerLine) {
                 if (diagRec) diagLine(this.raster);
                 this.cycles = 0;
                 this.raster = (this.raster + 1) % this.lines;
                 if (this.raster === 0 && vicTrace) vicTraceTick();
                 if (this.raster === 0 && diagRec) diagFrameEnd();
+                if (this.raster === 0) rasterReachCheck();
                 if (this.raster === this.rasterCompare) this.irqFlags |= 1;
             }
         }
     },
-    // Does the VIC own the bus for the next cycle? isWrite: the CPU cycle about to run is a write.
     cpuStalled(isWrite) {
         if (!this.stallTables || this.stallTables.cpl !== this.cyclesPerLine) this.stallTables = buildStallTables(this.cyclesPerLine);
         const k = this.cycles + 1;
@@ -168,32 +221,32 @@ const vic = {
     write(r, v) {
         if (vicTrace && vicTrace.length < 600) vicTrace.push([this.raster, this.cycles, r, v]);
         if (diagRec && diagRec.w.length < 20000) diagRec.w.push([this.raster, this.cycles, r, v, cpu.curPC]);
+        if (r === 0x11 || r === 0x12 || r === 0x1A) vicCfgLog(r, v);
         if (r === 0x19) { this.irqFlags &= ~(v & 0x0F); return; }
         if (r >= 0x2F || r === 0x13 || r === 0x14 || r === 0x1E || r === 0x1F) return;
         this.regs[r] = v;
         this.draw[r] = v;
     },
     irqFlags: 0,
-    ssColl: 0, sbColl: 0,    // $D01E / $D01F latches
+    ssColl: 0, sbColl: 0,
     get irq() { return (this.irqFlags & this.regs[0x1A] & 0x0F) !== 0; },
     get rasterCompare() { return this.regs[0x12] | ((this.regs[0x11] & 0x80) << 1); },
 };
 
 const colorRam = new Uint8Array(0x400);
 
-// VIC-II display state machine (VC / VCBASE / RC, video matrix line buffer, border flip-flop)
 const vicLine = {
     vcBase: 0, vc: 0, rc: 0,
-    display: false,          // display state (true) vs idle state
-    denLatch: false,         // DEN as seen on raster line $30
-    vBorder: true,           // vertical border flip-flop
-    mainBorder: true,        // main (horizontal) border flip-flop
+    display: false,
+    denLatch: false,
+    vBorder: true,
+    mainBorder: true,
     bad: false, baBad: false, visible: false, row: 0, anySpr: false,
     codes: new Uint8Array(40), colors: new Uint8Array(40),
 };
 const vicSprites = Array.from({ length: 8 }, () => ({ dma: false, display: false, mcBase: 0, expFF: true, data: 0 }));
 const resetSprites = () => { for (const sp of vicSprites) Object.assign(sp, { dma: false, display: false, mcBase: 0, expFF: true, data: 0 }); };
-// badline condition for raster line r with the current $D011 (DEN must have been seen on line $30)
+
 const badCond = r => vicLine.denLatch && r >= 0x30 && r <= 0xF7 && (r & 7) === (vic.draw[0x11] & 7);
 let frameDone = false, haveFrame = false;
 function resetVicLine() {
@@ -233,9 +286,6 @@ const restoreKey = {
 machine.devices.push(restoreKey);
 machine.nmiDevices.push(restoreKey);
 
-// ---- video standard: NTSC / PAL --------------------------------------------------------
-// Picks the CPU clock, VIC raster geometry, CIA TOD rate and 1541 clock ratio together.
-// Choose with the Video dropdown, ?std=pal in the URL, or setStandard("PAL") in the console.
 const VIDEO_STANDARDS = {
     NTSC: { clockHz: 1_022_727, cyclesPerLine: 65, lines: 263 },
     PAL:  { clockHz:   985_248, cyclesPerLine: 63, lines: 312 },
@@ -251,12 +301,11 @@ function applyStandard(name) {
     vic.cyclesPerLine = s.cyclesPerLine;
     vic.lines = s.lines;
     for (const cia of [cia1, cia2]) cia.cyclesPerTenth = Math.round(s.clockHz / 10);
-    drive8.ratio = 1_000_000 / s.clockHz;                 // 1541 runs at 1 MHz regardless
+    drive8.ratio = 1_000_000 / s.clockHz;
     standardSelect.value = name;
     try { localStorage.setItem("c64Standard", name); } catch {}
 }
 
-// Switching resets the machine: the KERNAL detects PAL/NTSC from the raster counter at boot.
 window.setStandard = async name => { applyStandard(name); await resetFully(); };
 standardSelect.addEventListener("change", () => window.setStandard(standardSelect.value));
 
@@ -269,19 +318,30 @@ standardSelect.addEventListener("change", () => window.setStandard(standardSelec
 drive8.via1.readPortB = () =>
     (iec.data ? 0 : 0x01) | (iec.clk ? 0 : 0x04) | (iec.atn ? 0 : 0x80);
 
+const EXAMPLES = {
+    spyHunter: "disks/spyhunter.d64",
+    pirates:   "disks/pirates.d64",
+};
+
+function insertD64(bytes) {
+    window.lastD64 = bytes;
+    drive8.insertDisk(new Disk(bytes));
+}
+
 document.getElementById("d64Upload8").addEventListener("change", async e => {
     const f = e.target.files[0];
     if (!f) return;
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    window.lastD64 = bytes;
-    drive8.insertDisk(new Disk(bytes));
+    insertD64(new Uint8Array(await f.arrayBuffer()));
+});
 
-    const fe = d64ReadFile(window.lastD64, window.dumpFileIdx ?? 47);
-    if (fe) {
-        console.log("load $" + fe.start.toString(16), fe.data.length + " bytes");
-        for (let i = 0; i < fe.data.length; i += 16)
-            console.log(((fe.start + i) & 0xFFFF).toString(16).padStart(4, "0") + ": " +
-                Array.from(fe.data.slice(i, i + 16), b => b.toString(16).padStart(2, "0")).join(" "));
+loadExample.addEventListener("click", async () => {
+    const url = EXAMPLES[exampleSelect.value];
+    if (!url) return;
+    try {
+        insertD64(await loadBinary(url));
+        startPaste('LOAD"*",8,1\n');
+    } catch (err) {
+        console.error(err);
     }
 });
 
@@ -384,6 +444,7 @@ function rebuildMatrix() {
 
 function releaseAllKeys() {
     held.clear(); shiftCodes.clear(); joyHeld.clear(); rebuildMatrix();
+    joy2Mask = 0; syncJoystick2();
 }
 
 function lookup(e) {
@@ -439,32 +500,95 @@ function isBrowserShortcut(e) {
     return e.shiftKey || e.code === "KeyR" || e.code === "KeyL" || e.code === "F5";
 }
 
+const controlSelect = document.getElementById("controlMappings");
+
+const JOY2_KEYS = {
+    KeyW: 0x01, ArrowUp: 0x01,
+    KeyS: 0x02, ArrowDown: 0x02,
+    KeyA: 0x04, ArrowLeft: 0x04,
+    KeyD: 0x08, ArrowRight: 0x08,
+    Space: 0x10
+};
+
+let joy2Mask = 0x00;
+
+function syncJoystick2() {
+    let m = joy2Mask;
+    for (const bits of joyHeld.values()) m |= bits;
+    applyJoystickMask(m, 2);
+    applyJoystickMask(m, 1);   // temporary: also feed port 1
+}
+
+function applyJoystickMask(mask, port = 2) {
+    const activeLow = 0xE0 | (~mask & 0x1F);
+    if (port === 1) cia1.setJoystick1(activeLow);
+    else cia1.setJoystick2(activeLow);
+}
+
+cia1.readPortA = () => {
+    const rowsSel = (cia1.prb | ~cia1.ddrb) & 0xFF;
+    let cols = 0xFF;
+    for (let c = 0; c < 8; c++) if ((matrix[c] | rowsSel) !== 0xFF) cols &= ~(1 << c);
+    return cols & cia1.joystick2;
+};
+
+cia1.readPortB = () => {
+    const cols = cia1.pra | ~cia1.ddra;
+    let rows = 0xFF;
+    for (let c = 0; c < 8; c++) if (!(cols & (1 << c))) rows &= matrix[c];
+    return rows & cia1.joystick1;
+};
+
 window.addEventListener("keydown", e => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyV") { releaseAllKeys(); return; }
     if (isBrowserShortcut(e)) return;
     if (e.code === "Escape") cancelPaste();
     if (e.code === "PageUp") { restoreKey.press(); e.preventDefault(); return; }
+
+    if (controlMappings.value === "joystick2" && JOY2_KEYS[e.code]) {
+        e.preventDefault();
+        console.log("joy key", e.code, joy2Mask.toString(2));
+        joy2Mask |= JOY2_KEYS[e.code];
+        syncJoystick2();
+        return;
+    }
+
     const jm = JOY_KEYS[e.code];
-    if (jm) { joyHeld.set(e.code, jm); e.preventDefault(); return; }
+    if (jm) { joyHeld.set(e.code, jm); syncJoystick2(); e.preventDefault(); return; }
     if (e.code.startsWith("Shift")) { shiftCodes.add(e.code); rebuildMatrix(); return; }
     const k = lookup(e); if (!k) return;
     held.set(e.code, k); rebuildMatrix(); e.preventDefault();
 });
 
 window.addEventListener("keyup", e => {
+    if (controlMappings.value === "joystick2" && JOY2_KEYS[e.code]) {
+        e.preventDefault();
+        joy2Mask &= ~JOY2_KEYS[e.code];
+        syncJoystick2();
+        return;
+    }
     if (e.code.startsWith("Shift")) { shiftCodes.delete(e.code); rebuildMatrix(); return; }
-    if (joyHeld.delete(e.code)) { e.preventDefault(); return; }
+    if (joyHeld.delete(e.code)) { syncJoystick2(); e.preventDefault(); return; }
     if (held.delete(e.code)) { rebuildMatrix(); e.preventDefault(); }
 });
+
+controlMappings.addEventListener("change", () => {
+    controlMappings.blur();
+    joy2Mask = 0;
+    syncJoystick2();
+});
+
 window.addEventListener("blur", releaseAllKeys);
+
+for (const b of document.querySelectorAll("button")) b.addEventListener("click", () => b.blur());
 
 function c64IoRead(addr) {
     if (addr < 0xD400) return vic.read(addr & 0x3F);
     if (addr < 0xD800) {
         const r = addr & 0x1F;
-        if (r === 0x1B) return (Math.random() * 256) | 0;  // OSC3 / random
-        if (r === 0x1C) return (Math.random() * 256) | 0;  // ENV3
+        if (r === 0x1B) return (Math.random() * 256) | 0;
+        if (r === 0x1C) return (Math.random() * 256) | 0;
         return 0;
     }
     if (addr < 0xDC00) return colorRam[addr - 0xD800] | 0xF0;
@@ -698,25 +822,16 @@ const OFFSET_Y = (H - 200) / 2;
 
 const img = c64Ctx.createImageData(384, 240);
 
-// ---- VIC-II per-scanline renderer ------------------------------------------------------
-// vicCycle(r, k) is called from vic.advance() once per CPU cycle and does what the VIC does in that
-// cycle: c-/g-accesses, 8 pixels of border + graphics + sprites, sprite DMA. CPU writes to $D0xx only
-// reach the renderer after the writing instruction's cycles (vic.draw), so mid-line register changes
-// (raster bars, split screens, XSCROLL / mode switches, FLD via YSCROLL) land on the right pixel.
-// Modes: standard/multicolor text, standard/multicolor bitmap, ECM text. Invalid ECM+BMM/MCM combos draw
-// black like the real chip.
 const fb32 = new Uint32Array(img.data.buffer);
 const pal32 = Uint32Array.from(palette, ([r, g, b]) => (255 << 24) | (b << 16) | (g << 8) | r);
-const FB_TOP = 51 - OFFSET_Y;            // raster line shown on framebuffer row 0
-const gfxIdx = new Uint8Array(W + 16);    // graphics pixels in framebuffer x coordinates; 255 = nothing fetched here (background)
-const gfxFg  = new Uint8Array(W + 16);    // 1 = foreground pixel (sprite priority / collisions)
+const FB_TOP = 51 - OFFSET_Y;
+const gfxIdx = new Uint8Array(W + 16); 
+const gfxFg  = new Uint8Array(W + 16);
 const bgc = new Uint8Array(4);
 
 function latchSS(m) { if (!vic.ssColl) vic.irqFlags |= 4; vic.ssColl |= m; }
 function latchSB(m) { if (!vic.sbColl) vic.irqFlags |= 2; vic.sbColl |= m; }
 
-// g-access for text column c (cycle 16 + c): fetch the pixel byte and write 8 pixels at the position
-// the current XSCROLL puts them (so an XSCROLL change mid-line duplicates / drops pixels like the real chip).
 function gAccess(s, R, c, bank) {
     const d011 = R[0x11], d016 = R[0x16], d018 = R[0x18];
     const ecm = (d011 >> 6) & 1, bmm = (d011 >> 5) & 1, mcm = (d016 >> 4) & 1;
@@ -724,7 +839,7 @@ function gAccess(s, R, c, bank) {
     const o = OFFSET_X + c * 8 + (d016 & 7);
     bgc[0] = R[0x21] & 15; bgc[1] = R[0x22] & 15; bgc[2] = R[0x23] & 15; bgc[3] = R[0x24] & 15;
 
-    if (!s.display || mode > 4) {                       // idle state (c-data = 0) / invalid mode (black)
+    if (!s.display || mode > 4) {
         const col = !s.display ? (mode === 2 ? 0 : bgc[0]) : 0;
         for (let x = 0; x < 8; x++) { gfxIdx[o + x] = col; gfxFg[o + x] = 0; }
         return;
@@ -734,19 +849,19 @@ function gAccess(s, R, c, bank) {
     if (bmm) bits = vicReadBank(bank, ((d018 & 8) ? 0x2000 : 0) + ((((s.vc + c) & 0x3FF) << 3) | rc));
     else bits = vicReadBank(bank, ((d018 >> 1) & 7) * 0x800 + ((ecm ? code & 0x3F : code) << 3) + rc);
 
-    if (mode === 0 || mode === 4 || (mode === 1 && !(c4 & 8))) {          // hires text
+    if (mode === 0 || mode === 4 || (mode === 1 && !(c4 & 8))) { 
         const fg = c4 & (mode === 1 ? 7 : 15), bg = mode === 4 ? bgc[code >> 6] : bgc[0];
         for (let x = 0; x < 8; x++) {
             const on = (bits & (0x80 >> x)) ? 1 : 0;
             gfxIdx[o + x] = on ? fg : bg; gfxFg[o + x] = on;
         }
-    } else if (mode === 2) {                                               // hires bitmap
+    } else if (mode === 2) { 
         const fg = code >> 4, bg = code & 15;
         for (let x = 0; x < 8; x++) {
             const on = (bits & (0x80 >> x)) ? 1 : 0;
             gfxIdx[o + x] = on ? fg : bg; gfxFg[o + x] = on;
         }
-    } else {                                                               // multicolor (text char with bit 3 set, or bitmap)
+    } else {
         const c3 = mode === 1 ? c4 & 7 : c4;
         for (let k = 0; k < 4; k++) {
             const p = (bits >> (6 - 2 * k)) & 3;
@@ -759,21 +874,20 @@ function gAccess(s, R, c, bank) {
     }
 }
 
-// Output the 8 pixels of cycle k: main border flip-flop, graphics, sprites. Uses the registers as of this cycle.
 function composite(s, R, k) {
     const x0 = OFFSET_X + (k - 16) * 8, row = s.row;
     const csel = (R[0x16] & 8) !== 0;
     const rightX = csel ? 344 : 335, leftX = csel ? 24 : 31;
     const border = R[0x20] & 15, bg0 = R[0x21] & 15, lineW = vic.cyclesPerLine * 8;
     for (let j = 0; j < 8; j++) {
-        const x = x0 + j, X = x - 8;                    // X = VIC raster x coordinate
+        const x = x0 + j, X = x - 8;
         if (X === rightX) s.mainBorder = true;
         if (X === leftX && !s.vBorder) s.mainBorder = false;
         let col, fg = 0;
         if (s.mainBorder) col = border;
         else { const g = gfxIdx[x]; if (g === 255) col = bg0; else { col = g; fg = gfxFg[x]; } }
 
-        if (s.anySpr) {                                 // lowest sprite number wins; priority bit hides it behind foreground
+        if (s.anySpr) { 
             let m = 0, own = 0, sc = 0;
             for (let n = 0; n < 8; n++) {
                 const sp = vicSprites[n];
@@ -784,7 +898,7 @@ function composite(s, R, k) {
                 if (dx >= 24 * ex) continue;
                 const p = (dx / ex) | 0;
                 let c2;
-                if ((R[0x1C] >> n) & 1) {               // multicolor: pairs of pixels
+                if ((R[0x1C] >> n) & 1) {
                     const q = (sp.data >> (22 - (p & ~1))) & 3;
                     if (!q) continue;
                     c2 = q === 1 ? R[0x25] & 15 : q === 2 ? R[0x27 + n] & 15 : R[0x26] & 15;
@@ -805,12 +919,9 @@ function composite(s, R, k) {
     }
 }
 
-// One VIC-II cycle (k = 1..cyclesPerLine) of raster line r, following Bauer's timing:
-//   1 line setup | 14 badline check, VC<-VCBASE | 15-54 c-accesses (badlines) | 16-55 g-accesses |
-//   12-59 pixels visible | 16 sprite MCBASE | 58 VC/RC | 60 sprite DMA/display + data fetch
 function vicCycle(r, k) {
     const s = vicLine, R = vic.draw;
-    if (r === 0x30) {                                   // DEN is sampled anywhere on line $30
+    if (r === 0x30) {
         if (k === 1) s.denLatch = false;
         if (R[0x11] & 0x10) s.denLatch = true;
     }
@@ -833,12 +944,10 @@ function vicCycle(r, k) {
         s.vc = s.vcBase;
         if (s.bad) { s.rc = 0; s.display = true; }
     } else if (k > 14 && k <= 54 && !s.bad && condNow) {
-        // late badline (FLI): the matrix fetch starts mid-line. Columns already passed never got fetched,
-        // the VIC saw the idle bus instead ($FF) -- the "FLI bug" strip at the left of FLI pictures.
         s.bad = true; s.rc = 0; s.display = true;
         for (let c = 0; c < k - 15 && c < 40; c++) { s.codes[c] = 0xFF; s.colors[c] = 0x0F; }
     }
-    if (k === 55) {                                     // sprite DMA start (expansion flip-flop + Y compare), before the data cycles
+    if (k === 55) {
         for (let n = 0; n < 8; n++) {
             const sp = vicSprites[n], bit = 1 << n;
             const mye = (R[0x17] & bit) !== 0, ym = R[1 + 2 * n] === (r & 0xFF);
@@ -848,7 +957,7 @@ function vicCycle(r, k) {
     }
     if (k === 16) for (const sp of vicSprites) if (sp.dma && sp.expFF) { sp.mcBase += 3; if (sp.mcBase >= 63) sp.dma = false; }
 
-    if (k >= 15 && k <= 54 && s.bad) {                  // c-access: video matrix + color RAM, with this cycle's $D018
+    if (k >= 15 && k <= 54 && s.bad) {
         const c = k - 15, idx = (s.vc + c) & 0x3FF;
         s.codes[c] = vicReadBank(vicBank(), (R[0x18] >> 4) * 0x400 + idx);
         s.colors[c] = colorRam[idx] & 15;
@@ -857,11 +966,11 @@ function vicCycle(r, k) {
         if (k >= 16 && k <= 55) gAccess(s, R, k - 16, vicBank());
         if (k >= 12 && k <= 59) composite(s, R, k);
     }
-    if (k === 58) {                                     // advance VC / RC
+    if (k === 58) {
         if (s.display) s.vc = (s.vc + 40) & 0x3FF;
         if (s.rc === 7) { s.vcBase = s.vc; if (!s.bad) s.display = false; }
         if (s.display) s.rc = (s.rc + 1) & 7;
-    } else if (k === 60) {                              // sprites: expansion flip-flop, DMA start, display on/off, data fetch
+    } else if (k === 60) { 
         const bank = vicBank(), screenBase = (R[0x18] >> 4) * 0x400;
         for (let n = 0; n < 8; n++) {
             const sp = vicSprites[n];
@@ -876,7 +985,6 @@ function vicCycle(r, k) {
     }
 }
 
-// When paused/stepping, redraw a whole frame from the current state without disturbing it.
 function renderSnapshot() {
     const keep = { ...vicLine, codes: vicLine.codes.slice(), colors: vicLine.colors.slice() };
     const keepSpr = vicSprites.map(sp => ({ ...sp }));
@@ -890,13 +998,11 @@ function renderSnapshot() {
 }
 
 setInterval(() => {
-    if (machine.running) { if (!frameDone) return; frameDone = false; }    // blit only completed frames
-    else if (!haveFrame) renderSnapshot();                                  // nothing drawn yet: show the current state
-    c64Ctx.putImageData(img, 0, 0);                                         // paused: keep the last real frame
+    if (machine.running) { if (!frameDone) return; frameDone = false; } 
+    else if (!haveFrame) renderSnapshot();
+    c64Ctx.putImageData(img, 0, 0);  
 }, 1000 / 60);
 
-// ---- VIC diagnostics -------------------------------------------------------------------
-// vicTrace(frames): while running, log VIC register writes as raster/cycle/register/value.
 window.vicTrace = (frames = 1) => {
     vicTrace = []; vicTraceFrames = Math.max(1, frames | 0);
     console.log(`VIC trace armed for ${vicTraceFrames} frame(s); the machine has to be running.`);
@@ -925,9 +1031,27 @@ function vicTraceTick() {
 //     first: JSON.stringify(drive.firstBytes),
 // }), 1000);
 
-const driveDebug = document.getElementById("driveDebug");
+const JOB_NAMES = {
+    0x00: "idle", 0x01: "OK", 0x02: "hdr not found", 0x03: "no sync", 0x04: "data blk not found",
+    0x05: "data checksum", 0x07: "verify err", 0x08: "write protect", 0x09: "hdr checksum",
+    0x0B: "ID mismatch", 0x0F: "drive not ready",
+    0x80: "READ queued", 0x90: "WRITE queued", 0xA0: "VERIFY queued",
+    0xB0: "SEEK queued", 0xC0: "BUMP queued", 0xD0: "JUMP queued", 0xE0: "EXEC queued",
+};
+
 setInterval(() => {
-    document.getElementById("driveDebug").textContent = drive8.dump();
+    disk8Displays.disk.textContent = drive8.disk ? "Loaded" : "None";
+    disk8Displays.motor.textContent = drive8.motor ? "On" : "Off";
+    disk8Displays.led.textContent = drive8.led ? "On" : "Off";
+    disk8Displays.track.textContent = (drive8.halfTrack >> 1) + 1;
+    disk8Displays.position.textContent = drive8.bytePos;
+
+    const r = drive8.ram;
+    const jobs = Array.from(r.slice(0, 6)).map((x, i) => `${i}:${hex(x)}`).join(" ");
+
+    for (let i = 0; i < disk8Displays.displays.length; i++)
+        disk8Displays.displays[i].textContent = JOB_NAMES[r[i]] ?? "??";
+
 }, 200);
 
 
@@ -957,6 +1081,7 @@ setInterval(() => {
 
 
 // Written by AI to help me debug cuz stupid c64
+// This isnt actully necesarry and is just for debugging
 // DEBUGGING:
 
 
@@ -1085,10 +1210,7 @@ window.vicInfo = () => {
                   d01a_irqEn: x(r[0x1A]), border: r[0x20] & 15, bg: r[0x21] & 15,
                   vicBank: (~cia2.read(0)) & 3, port01: x(bus.portValue()) });
 };
-// ---- debugging handles -----------------------------------------------------------------
-// window.c64 gives console / test access to the internals. vicStats() shows how much of each line the
-// VIC takes away from the CPU; if a raster-timed demo drifts, compare these numbers with what the
-// demo assumes (PAL: 63 cycles/line, badline leaves the CPU 20-23 cycles, 8 sprites cost 19 more).
+
 window.c64 = { machine, vic, vicLine, vicSprites, cpu, bus, cia1, cia2, drive8, fb32, W, H, FB_TOP, OFFSET_X, OFFSET_Y,
                vicCycle, resetFully, applyStandard, pal32 };
 window.vicStats = () => {
@@ -1101,13 +1223,7 @@ window.vicStats = () => {
         denLatch: vicLine.denLatch, baBad: vicLine.baBad, spritesDMA: vicSprites.map(s => +s.dma).join(""),
     });
 };
-// vicTrace output lines are r<raster> c<cycle> $D0xx=<value>: with the cycle-exact bus the c<cycle> is
-// now the VIC cycle the write really happened on (it used to be the cycle the instruction started on).
 
-// ---- window.diag(frames=1) -------------------------------------------------------------
-// Run it in the console while the demo is running (and showing the wrong picture). It records `frames`
-// frames of VIC activity and prints one text report (also copied to the clipboard and kept in
-// window.lastDiag). Paste the report back. diagShot() downloads the current canvas as a PNG.
 window.diag = (frames = 1) => {
     diagRec = { frames: Math.max(1, frames | 0), w: [], lines: [], lastCpu: cpu.cycles, lastStall: vic.stallCount, seen: 0 };
     console.log(`diag: recording ${diagRec.frames} frame(s); the machine must be running...`);
@@ -1129,14 +1245,14 @@ function diagFrameEnd() {
     out.push(`== DIAG ${videoStandard} cpl=${cpl} lines=${vic.lines} frames=${d.frames} clock=${machine.clockHz} ==`);
     out.push(`regs now: D011=${X(R[0x11])} D015=${X(R[0x15])} D016=${X(R[0x16])} D017=${X(R[0x17])} D018=${X(R[0x18])} D01C=${X(R[0x1C])} D020=${X(R[0x20])} D021=${X(R[0x21])} bank=${vicBank()} cpuPort=${X(bus.portValue())} irqEn=${X(R[0x1A])} rasterCmp=${vic.rasterCompare}`);
     out.push(`totals: cpuStalledCycles=${machine.totalStalls} vicStallQueries=${vic.stallCount} writes=${d.w.length}${d.w.length >= 20000 ? "+ (capped)" : ""}`);
-    // per-line: how many CPU cycles the program got, how many the VIC took
+
     const hist = {};
     for (const [, c, st, bad] of d.lines) { const k = `cpu=${c} stolen=${st}${bad ? " BAD" : ""}`; hist[k] = (hist[k] || 0) + 1; }
     out.push("lines by (cpu cycles run | cycles stolen):");
     Object.entries(hist).sort((a, b) => b[1] - a[1]).slice(0, 12).forEach(([k, n]) => out.push(`  ${String(n).padStart(4)} x ${k}`));
     const sprLines = d.lines.filter(l => l[4]).length;
     out.push(`lines with sprite DMA: ${sprLines}; sprite mask seen: ${[...new Set(d.lines.map(l => X(l[4])))].join(",")}`);
-    // writes per register, with timing regularity
+
     const by = {};
     for (const w of d.w) (by[w[2]] ??= []).push(w);
     out.push("writes per register (count | distinct cycles | writer PCs):");
@@ -1147,7 +1263,7 @@ function diagFrameEnd() {
         const ps = Object.entries(pcs).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([p, n]) => `$${X(+p, 4)}[${[0, 1, 2].map(o => X(bus.peek((+p + o) & 0xFFFF))).join(" ")}]x${n}`).join(" ");
         out.push(`  $D0${X(+r)}: ${ws.length} | ${cs} | ${ps}`);
     }
-    // line-to-line drift of the most frequent register: delta of the write cycle on consecutive lines
+
     const top = Object.entries(by).sort((a, b) => b[1].length - a[1].length)[0];
     if (top) {
         const ws = top[1].filter(w => true), deltas = [];
@@ -1155,7 +1271,7 @@ function diagFrameEnd() {
             if (ws[i][0] === ws[i - 1][0] + 1) { let dd = ws[i][1] - ws[i - 1][1]; if (dd > cpl / 2) dd -= cpl; if (dd < -cpl / 2) dd += cpl; deltas.push(dd); }
         out.push(`drift of $D0${X(+top[0])} between consecutive lines (0 = rock steady): ${deltas.join(" ") || "n/a"}`);
     }
-    // first writes in order, so the exact sequence in one line is visible
+
     out.push("first 80 writes (rRASTER cCYCLE reg=val pc):");
     const first = d.w.filter(w => w[0] >= 0x30).slice(0, 80);
     out.push("  " + first.map(w => `r${w[0]} c${w[1]} ${X(w[2])}=${X(w[3])}@${X(w[4], 4)}`).join("\n  "));

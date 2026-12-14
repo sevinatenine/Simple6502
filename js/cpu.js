@@ -336,6 +336,11 @@ class CPU6502 {
         this.lastWrites = this._w;
         this._inExec = true;
 
+        if (crossed && (instr.mode === "ABX" || instr.mode === "ABY" || instr.mode === "IZY")) {
+            const dummy = ((((addr >> 8) - 1) & 0xFF) << 8) | (addr & 0xFF);
+            if (dummy >= 0xD000 && dummy < 0xE000) this.dummyRead(dummy);
+        }
+
         //console.log(instr.type, "A=" + this.registers.A.toString(16), "P=" + this.registers.P.toString(2).padStart(8, "0"));
 
         switch (instr.type) {
@@ -513,18 +518,19 @@ class CPU6502 {
         return cycles;
     }
 
-    // ioHook(cycle, writes) is called just before an operand access to $D000-$DFFF so the machine can
-    // bring the VIC/CIAs up to the exact bus cycle (1-based within the instruction) of that access.
     readFrom(a) {
         a &= 0xFFFF;
         if (this._inExec && this.ioHook && a >= 0xD000 && a < 0xE000)
             this.ioHook(this._rmw ? this._n - 2 : this._n, this._w);
         return this.bus.read(a) & 0xFF;
     }
+    dummyRead(a) {
+        if (this.ioHook) this.ioHook(this._rmw ? this._n - 3 : this._n - 1, this._w);
+        this.bus.read(a & 0xFFFF);
+    }
     writeAt(a, v) {
         a &= 0xFFFF;
         if (this._inExec && this.ioHook && a >= 0xD000 && a < 0xE000) {
-            // RMW: dummy write of the old value on cycle n-1, real write on n. Others: write on n.
             const c = this._rmw ? this._n - 1 + this._wn : this._n;
             this.ioHook(c, this._w);
         }

@@ -3,82 +3,35 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
+    <title>C64 Emulator</title>
     <style>
+        * {
+            box-sizing: border-box;
+        }
+
         body {
             margin: 0;
             padding: 0;
             font-family: Arial, Helvetica, sans-serif;
+            font-size: 14px;
+            color: #000000;
+            background-color: #ffffff;
         }
 
         #main {
             width: 100vw;
             height: 100vh;
-            box-sizing: border-box;
             display: flex;
-        }
-
-        #sidebar {
-            width: 30%;
-            border-left: 1px solid black;
-            padding: 10px;
-            box-sizing: border-box;
+            overflow: hidden;
         }
 
         #emu {
             flex: 1;
-        }
-
-        #registersTable {
-            font-family: monospace;
-        }
-
-        table {
-            width: 100%;
-        }
-
-        table, table th, table td {
-            border:1px solid #ddd;  
-            border-collapse: collapse;
-            padding: 8px;
-            text-align: left;
-        }
-
-        #memory td, #memory th {
-            padding: 5px;
-            text-align: center;
-        }
-
-        table tr:nth-child(even) {
-            background-color: #D6EEEE;
-        }
-
-        #flags {
-            font-family: monospace;
-            background-color: #D6EEEE;
-            padding: 5px;
-        }
-
-        #status {
+            padding: 40px;
             display: flex;
-            flex-direction: column;
-            gap: 20px;
-        }
-
-        .bold {
-            font-weight: bold;
-        }
-
-        h1 {
-            margin: 0;
-        }
-
-        #memory {
-            font-family: monospace;
-        }
-
-        #memory tr td:nth-child(1) {
-            font-weight: bold;
+            align-items: center;
+            justify-content: center;
+            min-width: 0;
         }
 
         #c64Display {
@@ -92,13 +45,174 @@
             image-rendering: crisp-edges;
         }
 
-        #emu {
-            padding: 40px;
-            box-sizing: border-box;
+        #sidebar {
+            width: 36%;
+            min-width: 400px;
+            max-width: 560px;
+            border-left: 1px solid black;
+            padding: 16px;
+            background-color: #ffffff;
+            overflow-y: auto;
         }
 
-        #sidebar {
-            overflow-y: scroll;
+        #status {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        #f {
+            display: flex;
+            gap: 16px;
+            align-items: stretch;
+        }
+
+        #f > .panel {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .panel {
+            border: 1px solid #ddd;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 18px;
+            border-bottom: 1px solid #ddd;
+            padding-bottom: 6px;
+        }
+
+        h2 {
+            margin: 0;
+            font-size: 15px;
+        }
+
+        .subtext {
+            margin: 0;
+            font-size: 13px;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 6px;
+        }
+
+        .button-group button {
+            flex: 1;
+        }
+
+        button {
+            padding: 5px 10px;
+            font-size: 13px;
+            cursor: pointer;
+        }
+
+        .control-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        input[type="number"],
+        select {
+            padding: 4px 6px;
+            font-size: 13px;
+        }
+
+        input[type="number"] {
+            width: 75px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+
+        table, table th, table td {
+            border: 1px solid #ddd;
+            padding: 6px 8px;
+            text-align: left;
+        }
+
+        table tr:nth-child(even) {
+            background-color: #D6EEEE;
+        }
+
+        #registersTable {
+            font-family: monospace;
+        }
+
+        .flags-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background-color: #D6EEEE;
+            padding: 6px 8px;
+            border: 1px solid #ddd;
+        }
+
+        .bold {
+            font-weight: bold;
+        }
+
+        #flags {
+            font-family: monospace;
+        }
+
+        .drive-header {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+        }
+
+        .drive-table th {
+            width: 12%;
+            white-space: nowrap;
+        }
+
+        .drive-table td {
+            width: 21%;
+            font-family: monospace;
+        }
+
+        .disk-actions {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding-top: 8px;
+            border-top: 1px solid #ddd;
+        }
+
+        .example-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .example-row select {
+            flex: 1;
+        }
+
+        #memory {
+            font-family: monospace;
+        }
+
+        #memory td,
+        #memory th {
+            padding: 5px;
+            text-align: center;
+        }
+
+        #memory tr td:nth-child(1) {
+            font-weight: bold;
         }
     </style>
 </head>
@@ -109,40 +223,86 @@
         </div>
         <div id="sidebar">
             <div id="status">
-                <h1>Operations</h1>
-                <div>
-                    <button id="startStop">Start</button>
-                    <button id="reset">Reset</button>
-                    <button id="step">Step</button>
+                <div id="f">
+                    <div class="panel">
+                        <h1>Operations</h1>
+                        <div class="button-group">
+                            <button id="startStop">Start</button>
+                            <button id="reset">Reset</button>
+                            <button id="step">Step</button>
+                        </div>
+                        <div class="control-row">
+                            <label for="speed">Speed</label>
+                            <div>
+                                <input id="speed" value="1" type="number" step="0.25" min="0.05"> x
+                            </div>
+                        </div>
+                        <div class="control-row">
+                            <label for="standard">Video</label>
+                            <select id="standard">
+                                <option value="NTSC">NTSC</option>
+                                <option value="PAL">PAL</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <h1>CPU Status</h1>
+                        <table id="registersTable">
+                            <tr><th>Register</th><th>Decimal</th><th>Hex</th></tr>
+                            <tr><td>PC</td><td id="pcDec"></td><td id="pcHex"></td></tr>
+                            <tr><td>A</td><td id="aDec"></td><td id="aHex"></td></tr>
+                            <tr><td>X</td><td id="xDec"></td><td id="xHex"></td></tr>
+                            <tr><td>Y</td><td id="yDec"></td><td id="yHex"></td></tr>
+                            <tr><td>SP</td><td id="spDec"></td><td id="spHex"></td></tr>
+                        </table>
+                        <div class="flags-row">
+                            <span class="bold">Flags:</span>
+                            <span id="flags"></span>
+                        </div>
+                    </div>
                 </div>
-                <div>
-                    Speed <input id="speed" value="1" type="number" step="0.25" min="0.05">x
+
+                <div class="panel">
+                    <h1>Control Mappings</h1>
+                    <div class="control-row">
+                        <label for="controlMappings">Mode</label>
+                        <select id="controlMappings" style="flex: 1;">
+                            <option value="default">Default</option>
+                            <option value="joystick2">WASD/Arrow keys + Space is Joystick 2.</option>
+                        </select>
+                    </div>
                 </div>
-                <div>
-                    Video <select id="standard"><option value="NTSC">NTSC</option><option value="PAL">PAL</option></select>
+
+                <div class="panel">
+                    <h1>Devices</h1>
+                    <div class="drive-header">
+                        <h2>1541 Disk Drive #1</h2>
+                        <p class="subtext">Slot 8</p>
+                    </div>
+                    <table class="drive-table">
+                        <tr><th>Disk</th><td id="disk8DiskDisplay">None</td><th>Motor</th><td id="disk8MotorDisplay">Off</td><th>Led</th><td id="disk8LedDisplay">Off</td></tr>
+                        <tr><th>Track</th><td id="disk8trackDisplay">0</td><th>Position</th><td id="disk8PositionDisplay">0</td><th>IDK</th><td id="disk8IDKDisplay">IDK</td></tr>
+                        <tr><th>Job #1</th><td id="disk8Job1Display">None</td><th>Job #2</th><td id="disk8Job2Display">None</td><th>Job #3</th><td id="disk8Job3Display">None</td></tr>
+                        <tr><th>Job #4</th><td id="disk8Job4Display">None</td><th>Job #5</th><td id="disk8Job5Display">None</td><th>Job #6</th><td id="disk8Job6Display">None</td></tr>
+                    </table>
+                    <div class="disk-actions">
+                        <input type="file" id="d64Upload8" accept=".d64">
+                        <div class="example-row">
+                            <span>Or load an example D64</span>
+                            <select id="exampleSelect">
+                                <option value="spyHunter">Spy Hunter</option>
+                                <option value="pirates">Pirates!</option>
+                            </select>
+                            <button id="loadExample">Load Example</button>
+                        </div>
+                    </div>
                 </div>
-                <h1>CPU Status</h1>
-                <table id="registersTable">
-                    <tr><th>Register</th><th>Decimal</th><th>Hex</th></tr>
-                    <tr><td>PC</td><td id="pcDec"></td><td id="pcHex"></td></tr>
-                    <tr><td>A</td><td id="aDec"></td><td id="aHex"></td></tr>
-                    <tr><td>X</td><td id="xDec"></td><td id="xHex"></td></tr>
-                    <tr><td>Y</td><td id="yDec"></td><td id="yHex"></td></tr>
-                    <tr><td>SP</td><td id="spDec"></td><td id="spHex"></td></tr>
-                </table>
-                <div>
-                    <span class="bold">Flags:</span>
-                    <span id="flags"></span>
+
+                <div class="panel">
+                    <h1>Memory</h1>
+                    <table id="memory"></table>
                 </div>
-                <h1>Devices</h1>
-                <div>
-                    <h2>1541 Disk Drive #1</h2>
-                    <p>Slot 8</p>
-                    <input type="file" id="d64Upload8" accept=".d64">
-                    <pre id="driveDebug" style="font-size:11px;background:#111;color:#0f0;padding:6px;white-space:pre-wrap"></pre>
-                </div>
-                <h1>Memory</h1>
-                <table id="memory"></table>
             </div>
         </div>
     </div>

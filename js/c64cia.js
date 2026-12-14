@@ -7,6 +7,8 @@ class C64CIA {
         this.onPortAChange = null;
         this.onPortBChange = null;
         this.onSP = null;
+        this.joystick1 = 0xFF;
+        this.joystick2 = 0xFF;
 
         this.cntLevel = true;
         this.flagLevel = true;
@@ -16,11 +18,20 @@ class C64CIA {
         this.reset();
     }
 
+    setJoystick1(value) {
+        this.joystick1 = value & 0xFF;
+    }
+
+    setJoystick2(value) {
+        this.joystick2 = value & 0xFF;
+    }
+
     reset() {
         this.pra = this.prb = this.ddra = this.ddrb = 0;
         this.ta = this.tb = this.taLatch = this.tbLatch = 0xFFFF;
         this.cra = this.crb = 0;
         this.icrData = this.icrMask = 0;
+        this.joystick2 = 0xFF;
 
         this.tAToggle = false; this.tBToggle = false;
         this.tAPulse = false;  this.tBPulse = false;
@@ -167,9 +178,10 @@ class C64CIA {
 
     read(r) {
         switch (r) {
-            case 0x0: return (this.pra & this.ddra) | (this.readPortA() & ~this.ddra & 0xFF);
+            case 0x0:
+                return ((this.pra & this.ddra) | ~this.ddra) & this.readPortA() & 0xFF;
             case 0x1: {
-                let v = (this.prb & this.ddrb) | (this.readPortB() & ~this.ddrb & 0xFF);
+                let v = ((this.prb & this.ddrb) | ~this.ddrb) & this.readPortB() & 0xFF;
                 if (this.cra & 2) v = (v & ~0x40) | ((this.cra & 4 ? this.tAToggle : this.tAPulse) ? 0x40 : 0);
                 if (this.crb & 2) v = (v & ~0x80) | ((this.crb & 4 ? this.tBToggle : this.tBPulse) ? 0x80 : 0);
                 return v;
